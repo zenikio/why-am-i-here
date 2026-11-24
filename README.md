@@ -1,30 +1,37 @@
-# Why Am I Here
+# why am i here
 
-A browser extension that asks **what you came to do** before a distracting site loads, keeps your answer on screen while you browse, and checks in when your time is up. It never blocks anything. It only makes you decide.
+a browser extension that asks **what you came to do** before a distracting site loads, keeps your answer on screen while you browse, and checks in when your time is up. it never blocks anything. it only makes you decide.
 
-## How it works
+## how it works
 
-1. **Ask:** on a watched site (YouTube, Reddit, X, ...), an overlay asks what you're here for and how long you'll give it. Media is paused until you answer.
-2. **Remind:** a small banner shows your reason and the time left.
-3. **Check in:** when time is up, you get your own words back ("You came here to: ...") and choose to take 10 more minutes or finish.
-4. **Reflect:** when you finish, you say whether you did what you came for. The history page shows how often you did, and how often you went over time.
+1. **ask:** on a watched site (youtube, reddit, x, ...), an overlay asks what you're here for and how long you'll give it. it also shows how much time and how many opens that site has already cost you today, this week and overall. media is paused until you answer.
+2. **remind:** a small draggable banner shows your reason and the time left.
+3. **check in:** when time is up, you get your own words back ("You came here to: ...") and choose to take 10 more minutes or finish.
+4. **reflect:** when you finish, you say whether you did what you came for.
 
-Everything is stored locally in `chrome.storage.local`. Nothing leaves your browser.
+the toolbar icon opens a small popup with today's summary. from there you can open the full history page, which has:
 
-## Install (development)
+- a daily time chart and a 7-day view, by site
+- a card for every site: time, opens, how often you did what you came for, and your recent reasons
+- the full log, the watched-site list, and a json export
 
-1. Clone this repo.
-2. Open `chrome://extensions` (Chrome, Brave, Edge) and enable **Developer mode**.
-3. Click **Load unpacked** and select the `extension/` folder.
+time only counts while the tab is visible, the window is focused, and you're actually interacting or watching something. background tabs add nothing.
 
-Click the toolbar icon to open the history page, where you can also edit the watched-site list and export your log as JSON.
+everything is stored locally in `chrome.storage.local`. nothing leaves your browser.
 
-## Notes
+## install (development)
 
-- A session is shared across tabs of the same site and lapses after 30 minutes of inactivity (logged as `unrecorded`).
-- The content script runs on all pages and checks the hostname against your list, which is what keeps the list editable.
-- Firefox would need small manifest changes (not tested).
+1. clone this repo.
+2. open `chrome://extensions` (chrome, brave, edge) and enable **Developer mode**.
+3. click **Load unpacked** and select the `extension/` folder.
 
-## License
+## notes
 
-MIT
+- a session is shared across tabs of the same site and lapses after 30 minutes of inactivity (logged as `unrecorded`).
+- the content script runs on all pages and checks the hostname against your list, which is what keeps the list editable.
+- the manifest `key` pins the extension id, so your data survives moving the folder.
+- firefox would need small manifest changes (not tested).
+
+## license
+
+mit

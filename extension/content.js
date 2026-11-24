@@ -162,6 +162,8 @@
     [5, 10, 15, 30, 45, 60].forEach((m) => mins.append(el("option", { value: m, textContent: `${m} min` })));
     mins.value = "15";
     const err = el("div", { className: "err" });
+    const reality = el("div", { className: "reality" });
+    fillReality(reality);
     const go = el("button", { className: "primary", textContent: "Go" });
     const leave = el("button", { className: "ghost", textContent: "Never mind, leave" });
 
@@ -179,6 +181,7 @@
 
     modal(
       el("h1", { textContent: `What are you here to do on ${site}?` }),
+      reality,
       input,
       el("div", { className: "row" }, el("span", { textContent: "Time I'll give it:" }), mins),
       err,
@@ -186,6 +189,18 @@
     );
     startPausing();
     setTimeout(() => input.focus(), 50);
+  }
+
+  // reality check: how much time and how many opens this site has already cost you
+  async function fillReality(box) {
+    const { log = [], time = {} } = await store.get(["log", "time"]);
+    const st = siteStats(site, log, time);
+    if (!st.all.visits && !st.all.secs) { box.textContent = "No history on this site yet."; return; }
+    [["Today", st.today], ["7 days", st.week], ["All time", st.all]].forEach(([label, v]) => {
+      box.append(el("div", { className: "rc" },
+        el("b", { textContent: fmtSecs(v.secs) }),
+        el("span", { textContent: `${label} · ${v.visits} ${v.visits === 1 ? "open" : "opens"}` })));
+    });
   }
 
   function showBanner(s, elapsedMin) {
@@ -293,6 +308,9 @@
     button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid #3a3a48}
     .primary{background:#5b7cfa;border-color:#5b7cfa;color:#fff}
     .ghost{background:transparent;color:#ddd}
+    .reality{display:flex;gap:8px;margin:0 0 16px;color:#9a9aa8;font-size:13px}
+    .rc{flex:1;background:#121218;border-radius:8px;padding:8px 10px}
+    .rc b{display:block;font-size:18px;color:#eee;font-weight:600}
     .err{color:#ff7b7b;font-size:13px;margin-top:8px;min-height:1em}
     .banner{position:fixed;bottom:14px;left:14px;cursor:grab;user-select:none;max-width:min(420px,80vw);display:flex;gap:8px;align-items:center;
       background:#1b1b22ee;color:#eee;padding:7px 10px;border-radius:999px;font-size:13px;pointer-events:auto;

@@ -76,9 +76,50 @@ function renderTime(time) {
   });
 }
 
+function renderSites(log, time) {
+  const box = $("sitecards");
+  box.innerHTML = "";
+  const names = new Set(log.map((l) => l.site));
+  Object.values(time).forEach((d) => Object.keys(d).forEach((s) => names.add(s)));
+  const rows = [...names].map((site) => ({ site, st: siteStats(site, log, time) }))
+    .sort((a, b) => b.st.all.secs - a.st.all.secs || b.st.all.visits - a.st.all.visits);
+  if (!rows.length) { box.textContent = "Nothing yet."; return; }
+
+  rows.forEach(({ site, st }) => {
+    const mine = log.filter((l) => l.site === site);
+    const rec = mine.filter((l) => l.outcome !== "unrecorded");
+    const yes = rec.filter((l) => l.outcome === "yes").length;
+    const part = (label, v) => `${label} ${fmtSecs(v.secs)} (${v.visits} ${v.visits === 1 ? "open" : "opens"})`;
+
+    const card = document.createElement("div"); card.className = "card";
+    const h = document.createElement("h3"); h.textContent = site;
+    h.style.borderLeft = `4px solid ${color(site)}`; h.style.paddingLeft = "8px";
+    const line = document.createElement("div"); line.className = "line";
+    line.textContent = [part("Today", st.today), part("7 days", st.week), part("All time", st.all)].join("  ·  ")
+      + (rec.length ? `  ·  Did what I came for: ${Math.round((100 * yes) / rec.length)}%` : "");
+    card.append(h, line);
+
+    // most recent distinct reasons
+    const seen = new Set(), ul = document.createElement("ul");
+    for (const l of [...mine].reverse()) {
+      const k = l.reason.trim().toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const li = document.createElement("li");
+      li.textContent = l.reason + " ";
+      const o = document.createElement("span"); o.className = l.outcome; o.textContent = "· " + l.outcome;
+      li.append(o); ul.append(li);
+      if (seen.size >= 5) break;
+    }
+    if (seen.size) card.append(ul);
+    box.append(card);
+  });
+}
+
 async function load() {
   const { log = [], sites = DEFAULT_SITES, time = {} } = await chrome.storage.local.get(["log", "sites", "time"]);
   renderTime(time);
+  renderSites(log, time);
   $("sites").value = sites.join("\n");
 
   const rec = log.filter((l) => l.outcome !== "unrecorded");
