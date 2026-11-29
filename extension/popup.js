@@ -16,7 +16,7 @@ function item(main, meta, outcome) {
   const midnight = new Date().setHours(0, 0, 0, 0);
   const today = log.filter((l) => l.start >= midnight);
   const rec = today.filter((l) => l.outcome !== "unrecorded");
-  const mins = (l) => Math.round((l.end - l.start) / 60000);
+  const mins = (l) => (entrySecs(l) === null ? null : Math.round(entrySecs(l) / 60));
   const yes = rec.filter((l) => l.outcome === "yes").length;
 
   [["Visits today", today.length],
@@ -31,11 +31,11 @@ function item(main, meta, outcome) {
   const live = Object.entries(sessions).filter(([, s]) => Date.now() - s.last < 30 * 60000);
   if (!live.length) $("active").innerHTML = '<div class="empty">No active sessions.</div>';
   live.forEach(([site, s]) =>
-    $("active").append(item(s.reason, `${site} · ${Math.round((Date.now() - s.start) / 60000)} of ${s.estMin} min`)));
+    $("active").append(item(s.reason, `${site} · ${Math.round((s.used || 0) / 60000)} of ${s.estMin} min`)));
 
   const recent = [...log].reverse().slice(0, 3);
   if (!recent.length) $("recent").innerHTML = '<div class="empty">Nothing yet.</div>';
-  recent.forEach((l) => $("recent").append(item(l.reason, `${l.site} · ${mins(l)}m`, l.outcome)));
+  recent.forEach((l) => $("recent").append(item(l.reason, l.site + (mins(l) === null ? "" : ` · ${mins(l)}m`), l.outcome)));
 
   $("full").onclick = () => { chrome.runtime.openOptionsPage(); window.close(); };
 })();

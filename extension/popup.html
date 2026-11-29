@@ -1,22 +1,37 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <style>
-  body{width:320px;margin:0;padding:14px;font-family:system-ui,sans-serif;font-size:13px;color:#222}
+  @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(fonts/jetbrains-mono-400.woff2) format("woff2")}
+  @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(fonts/jetbrains-mono-600.woff2) format("woff2")}
+  :root{--bg:#fff;--fg:#1d1f27;--dim:#6b7080;--card:#f4f5f9;--line:#e6e8ef;--accent:#4f46e5;
+        --yes:#1a8f4c;--partly:#b7791f;--no:#c53030;--unrec:#9aa0b0}
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#14151a;--fg:#e8e9ee;--dim:#9096a6;--card:#1d1f27;--line:#2a2d38;--accent:#5b7cfa;
+          --yes:#4ccf85;--partly:#e0a94a;--no:#ef7676;--unrec:#707687}}
+  body{width:350px;margin:0;padding:14px;background:var(--bg);color:var(--fg);font:12px/1.5 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
   h1{font-size:15px;margin:0 0 10px}
-  h2{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#888;margin:14px 0 6px}
+  h2{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:14px 0 6px}
   .stats{display:flex;gap:8px}
-  .stat{flex:1;background:#f3f4f8;border-radius:8px;padding:8px 10px}
-  .stat b{display:block;font-size:18px}
-  .item{padding:6px 0;border-bottom:1px solid #eee}
+  .stat{flex:1;background:var(--card);border-radius:8px;padding:8px 10px}
+  .stat b{display:block;font-size:18px;line-height:1.2}
+  .stat span{color:var(--dim);font-size:11px}
+  .item{padding:6px 0;border-bottom:1px solid var(--line)}
   .item:last-child{border:0}
-  .meta{color:#888;font-size:12px}
-  .yes{color:#1a8f4c}.partly{color:#b7791f}.no{color:#c53030}.unrecorded{color:#999}
-  .empty{color:#999;padding:4px 0}
-  button{width:100%;margin-top:14px;padding:9px;border:0;border-radius:8px;background:#5b7cfa;color:#fff;font-size:13px;cursor:pointer}
+  .item div:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta{color:var(--dim);font-size:11px}
+  .yes{color:var(--yes)}.partly{color:var(--partly)}.no{color:var(--no)}.unrecorded{color:var(--unrec)}
+  .empty{color:var(--dim);padding:4px 0}
+  button{width:100%;margin-top:14px;padding:9px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-size:13px;cursor:pointer}
+  footer{display:flex;justify-content:space-between;margin-top:12px;font-size:11px}
+  footer a{color:var(--dim);text-decoration:none} footer a:hover{color:var(--fg);text-decoration:underline}
 </style></head><body>
 <h1>Why Am I Here</h1>
 <div class="stats" id="stats"></div>
 <h2>Active now</h2><div id="active"></div>
 <h2>Recent</h2><div id="recent"></div>
 <button id="full">Open full history</button>
-<script src="popup.js"></script></body></html>
+<footer>
+  <a href="https://github.com/zenikio/why-am-i-here" target="_blank" rel="noopener">GitHub</a>
+  <a href="https://razorpay.me/@zenik" target="_blank" rel="noopener">Support this project ♥</a>
+</footer>
+<script src="stats.js"></script><script src="popup.js"></script></body></html>

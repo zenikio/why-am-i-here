@@ -1,165 +1,232 @@
 const DEFAULT_SITES = ["youtube.com","reddit.com","x.com","twitter.com","instagram.com","facebook.com","tiktok.com","netflix.com","twitch.tv","news.ycombinator.com"];
+const PAGE_SIZE = 15;
 const $ = (id) => document.getElementById(id);
+const state = { range: "7", page: 0, q: "", site: "", outcome: "" };
+let DATA = { log: [], time: {}, sites: DEFAULT_SITES };
+let sitesLoaded = false;
 
-const key = (d) => {
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
 const color = (site) => {
   let h = 0;
   for (const c of site) h = (h * 31 + c.charCodeAt(0)) % 360;
   return `hsl(${h} 55% 52%)`;
 };
-const fmt = (secs) => {
-  const m = Math.round(secs / 60);
-  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
-};
-const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const sumVals = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const pct = (n, d) => (d ? Math.round((100 * n) / d) + "%" : "–");
+const OUTCOME_VAR = { yes: "--yes", partly: "--partly", no: "--no", unrecorded: "--unrec" };
 
-function renderTime(time) {
-  const dayInput = $("day");
-  if (!dayInput.value) dayInput.value = key(new Date());
-  dayInput.max = key(new Date());
+function h(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  Object.assign(n, props);
+  kids.forEach((k) => n.append(k));
+  return n;
+}
 
-  const draw = () => {
-    const data = time[dayInput.value] || {};
-    $("daytotal").textContent = sum(data) ? "Total: " + fmt(sum(data)) : "No tracked time";
-    $("daybars").innerHTML = "";
-    const max = Math.max(1, ...Object.values(data));
-    Object.entries(data).sort((a, b) => b[1] - a[1]).forEach(([site, secs]) => {
-      const row = document.createElement("div");
-      row.style.cssText = "display:flex;align-items:center;gap:10px;margin:5px 0;font-size:14px";
-      const name = document.createElement("span"); name.style.cssText = "width:150px"; name.textContent = site;
-      const bar = document.createElement("div");
-      bar.style.cssText = `height:16px;border-radius:4px;background:${color(site)};width:${(secs / max) * 60}%;min-width:3px`;
-      const val = document.createElement("span"); val.textContent = fmt(secs);
-      row.append(name, bar, val);
-      $("daybars").append(row);
-    });
-  };
-  dayInput.onchange = draw;
-  draw();
+// ---------- range ----------
+function startMs() {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  if (state.range === "today") return d.getTime();
+  if (state.range === "all") return 0;
+  d.setDate(d.getDate() - (Number(state.range) - 1));
+  return d.getTime();
+}
+const startKey = () => (startMs() ? dayKeyOf(new Date(startMs())) : "");
+const logRange = () => DATA.log.filter((l) => l.start >= startMs());
 
-  // last 7 days, stacked by site
+function timeBySite() {
+  const out = {}, from = startKey();
+  for (const [day, sites] of Object.entries(DATA.time)) {
+    if (day < from) continue;
+    for (const [s, v] of Object.entries(sites)) out[s] = (out[s] || 0) + v;
+  }
+  return out;
+}
+
+// ---------- summary ----------
+function renderSummary() {
+  const logs = logRange();
+  const rec = logs.filter((l) => l.outcome !== "unrecorded");
+  const cnt = (o) => rec.filter((l) => l.outcome === o).length;
+  const secs = sumVals(timeBySite());
+  const timed = rec.filter((l) => entrySecs(l) !== null); // old entries have no real duration
+  const over = timed.filter((l) => entrySecs(l) / 60 > l.estMin).length;
+  const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
+
+  const cards = [
+    ["Time spent", fmtSecs(secs), "active"],
+    ["Opens", logs.length, "sessions"],
+    ["Did what I came for", pct(cnt("yes"), rec.length), `${cnt("yes")} of ${rec.length}`],
+    ["Went over time", pct(over, timed.length), "used more than planned"],
+    ["Planned / used", timed.length ? `${avg(timed.map((l) => l.estMin))} / ${avg(timed.map((l) => Math.round(entrySecs(l) / 60)))} min` : "–", "average per open"],
+  ];
+  $("cards").replaceChildren(...cards.map(([k, v, sub]) =>
+    h("div", { className: "stat" }, h("b", { textContent: v }), h("span", { textContent: k }), h("small", { textContent: sub }))));
+
+  const total = logs.length;
+  $("outbar").replaceChildren();
+  $("outlegend").replaceChildren();
+  ["yes", "partly", "no", "unrecorded"].forEach((o) => {
+    const n = logs.filter((l) => l.outcome === o).length;
+    if (!n) return;
+    const seg = h("div", { title: `${o}: ${n}` });
+    seg.style.cssText = `width:${(100 * n) / total}%;background:var(${OUTCOME_VAR[o]})`;
+    $("outbar").append(seg);
+    const dot = h("span", { className: "dot" }); dot.style.background = `var(${OUTCOME_VAR[o]})`;
+    $("outlegend").append(h("span", {}, dot, `${o} ${n}`));
+  });
+}
+
+// ---------- charts ----------
+function renderSiteBars() {
+  const data = Object.entries(timeBySite()).sort((a, b) => b[1] - a[1]);
+  const box = $("sitebars");
+  if (!data.length) return box.replaceChildren(h("div", { className: "empty", textContent: "No tracked time in this range." }));
+  const max = data[0][1];
+  box.replaceChildren(...data.map(([site, secs]) => {
+    const fill = h("div", { className: "fill" });
+    fill.style.cssText = `width:${(secs / max) * 100}%;background:${color(site)}`;
+    return h("div", { className: "bar-row" },
+      h("span", { className: "n", textContent: site }),
+      h("div", { className: "track" }, fill),
+      h("span", { className: "v", textContent: fmtSecs(secs) }));
+  }));
+}
+
+function renderByDay() {
+  $("bydaywrap").hidden = state.range === "today";
+  if (state.range === "today") return;
+  const n = state.range === "7" ? 7 : 30;
+  $("bydaylabel").textContent = `last ${n} days`;
   const days = [];
-  for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
-  const maxTotal = Math.max(1, ...days.map((d) => sum(time[key(d)])));
+  for (let i = n - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
+  const maxTotal = Math.max(1, ...days.map((d) => sumVals(DATA.time[dayKeyOf(d)])));
   const seen = new Set();
-  $("week").innerHTML = "";
-  days.forEach((d) => {
-    const data = time[key(d)] || {};
-    const col = document.createElement("div");
-    col.style.cssText = "flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:12px";
-    const total = document.createElement("div"); total.textContent = sum(data) ? fmt(sum(data)) : "";
-    const stack = document.createElement("div");
-    stack.style.cssText = `width:100%;max-width:60px;display:flex;flex-direction:column-reverse;height:${(sum(data) / maxTotal) * 120}px`;
+
+  $("byday").replaceChildren(...days.map((d, i) => {
+    const data = DATA.time[dayKeyOf(d)] || {};
+    const stack = h("div", { className: "stack" });
+    stack.style.height = `${(sumVals(data) / maxTotal) * 130}px`;
     Object.entries(data).sort((a, b) => b[1] - a[1]).forEach(([site, secs]) => {
       seen.add(site);
-      const seg = document.createElement("div");
+      const seg = h("div", { title: `${site}: ${fmtSecs(secs)}` });
       seg.style.cssText = `background:${color(site)};flex:${secs}`;
-      seg.title = `${site}: ${fmt(secs)}`;
       stack.append(seg);
     });
-    const label = document.createElement("div");
-    label.style.cssText = "color:#777;margin-top:4px";
-    label.textContent = d.toLocaleDateString(undefined, { weekday: "short" });
-    col.append(total, stack, label);
-    $("week").append(col);
-  });
-  $("legend").innerHTML = "";
-  seen.forEach((site) => {
-    const l = document.createElement("span");
-    const sw = document.createElement("span");
-    sw.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;background:${color(site)}`;
-    l.append(sw, site);
-    $("legend").append(l);
-  });
+    const showLabel = n === 7 || i % 5 === n % 5 || i === n - 1;
+    const label = n === 7
+      ? d.toLocaleDateString(undefined, { weekday: "short" })
+      : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+    const col = h("div", { className: "day", title: `${d.toLocaleDateString()}: ${fmtSecs(sumVals(data))}` },
+      h("div", { textContent: n === 7 && sumVals(data) ? fmtSecs(sumVals(data)) : "" }),
+      stack,
+      h("div", { textContent: showLabel ? label : "", style: "margin-top:4px;white-space:nowrap" }));
+    return col;
+  }));
+  $("daylegend").replaceChildren(...[...seen].map((s) => {
+    const dot = h("span", { className: "dot" }); dot.style.background = color(s);
+    return h("span", {}, dot, s);
+  }));
 }
 
-function renderSites(log, time) {
-  const box = $("sitecards");
-  box.innerHTML = "";
-  const names = new Set(log.map((l) => l.site));
-  Object.values(time).forEach((d) => Object.keys(d).forEach((s) => names.add(s)));
-  const rows = [...names].map((site) => ({ site, st: siteStats(site, log, time) }))
-    .sort((a, b) => b.st.all.secs - a.st.all.secs || b.st.all.visits - a.st.all.visits);
-  if (!rows.length) { box.textContent = "Nothing yet."; return; }
-
-  rows.forEach(({ site, st }) => {
-    const mine = log.filter((l) => l.site === site);
+// ---------- sites table ----------
+function renderSites() {
+  const logs = logRange(), tbs = timeBySite();
+  const names = new Set([...logs.map((l) => l.site), ...Object.keys(tbs)]);
+  const rows = [...names].map((site) => {
+    const mine = logs.filter((l) => l.site === site);
     const rec = mine.filter((l) => l.outcome !== "unrecorded");
-    const yes = rec.filter((l) => l.outcome === "yes").length;
-    const part = (label, v) => `${label} ${fmtSecs(v.secs)} (${v.visits} ${v.visits === 1 ? "open" : "opens"})`;
+    const last = mine.length ? mine.reduce((a, b) => (b.start > a.start ? b : a)) : null;
+    return { site, secs: tbs[site] || 0, opens: mine.length, did: pct(rec.filter((l) => l.outcome === "yes").length, rec.length), last };
+  }).sort((a, b) => b.secs - a.secs || b.opens - a.opens);
 
-    const card = document.createElement("div"); card.className = "card";
-    const h = document.createElement("h3"); h.textContent = site;
-    h.style.borderLeft = `4px solid ${color(site)}`; h.style.paddingLeft = "8px";
-    const line = document.createElement("div"); line.className = "line";
-    line.textContent = [part("Today", st.today), part("7 days", st.week), part("All time", st.all)].join("  ·  ")
-      + (rec.length ? `  ·  Did what I came for: ${Math.round((100 * yes) / rec.length)}%` : "");
-    card.append(h, line);
-
-    // most recent distinct reasons
-    const seen = new Set(), ul = document.createElement("ul");
-    for (const l of [...mine].reverse()) {
-      const k = l.reason.trim().toLowerCase();
-      if (seen.has(k)) continue;
-      seen.add(k);
-      const li = document.createElement("li");
-      li.textContent = l.reason + " ";
-      const o = document.createElement("span"); o.className = l.outcome; o.textContent = "· " + l.outcome;
-      li.append(o); ul.append(li);
-      if (seen.size >= 5) break;
-    }
-    if (seen.size) card.append(ul);
-    box.append(card);
-  });
+  const body = $("siterows");
+  if (!rows.length) return body.replaceChildren(h("tr", {}, h("td", { colSpan: 5, className: "empty", textContent: "Nothing in this range." })));
+  body.replaceChildren(...rows.map((r) => {
+    const dot = h("span", { className: "dot" }); dot.style.background = color(r.site);
+    const tr = h("tr", { className: "click", title: "Filter the log to this site" },
+      h("td", {}, dot, r.site),
+      h("td", { className: "num", textContent: fmtSecs(r.secs) }),
+      h("td", { className: "num", textContent: r.opens }),
+      h("td", { className: "num", textContent: r.did }),
+      h("td", { className: "reason", textContent: r.last ? r.last.reason : "" }));
+    tr.onclick = () => { state.site = r.site; state.page = 0; $("fsite").value = r.site; renderLog(); $("loghead").scrollIntoView({ behavior: "smooth" }); };
+    return tr;
+  }));
 }
 
+// ---------- log (filtered + paginated) ----------
+function syncSiteFilter() {
+  const sel = $("fsite");
+  const names = [...new Set(DATA.log.map((l) => l.site))].sort();
+  sel.replaceChildren(h("option", { value: "", textContent: "All sites" }), ...names.map((s) => h("option", { value: s, textContent: s })));
+  sel.value = names.includes(state.site) ? state.site : "";
+  state.site = sel.value;
+}
+
+function renderLog() {
+  const q = state.q.trim().toLowerCase();
+  const rows = logRange()
+    .filter((l) => (!state.site || l.site === state.site) && (!state.outcome || l.outcome === state.outcome) && (!q || l.reason.toLowerCase().includes(q)))
+    .sort((a, b) => b.start - a.start);
+
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  state.page = Math.min(state.page, pages - 1);
+  const from = state.page * PAGE_SIZE;
+  const slice = rows.slice(from, from + PAGE_SIZE);
+
+  $("loghead").textContent = `Log (${rows.length})`;
+  const body = $("logrows");
+  if (!slice.length) body.replaceChildren(h("tr", {}, h("td", { colSpan: 5, className: "empty", textContent: "No visits match." })));
+  else body.replaceChildren(...slice.map((l) => h("tr", {},
+    h("td", { textContent: new Date(l.start).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }), style: "white-space:nowrap" }),
+    h("td", { textContent: l.site }),
+    h("td", { className: "reason", textContent: l.reason, title: l.reason }),
+    h("td", { className: "num", textContent: `${l.estMin}m → ${entrySecs(l) === null ? "–" : fmtSecs(entrySecs(l))}`,
+      title: entrySecs(l) === null ? "Logged before active-time tracking, so no reliable duration" : "" }),
+    h("td", {}, h("span", { className: "pill " + l.outcome, textContent: l.outcome })))));
+
+  $("pageinfo").textContent = rows.length ? `${from + 1}–${from + slice.length} of ${rows.length}` : "";
+  $("prev").disabled = state.page === 0;
+  $("next").disabled = state.page >= pages - 1;
+}
+
+function renderAll() { renderSummary(); renderSiteBars(); renderByDay(); renderSites(); syncSiteFilter(); renderLog(); }
+
+// ---------- data + wiring ----------
 async function load() {
-  const { log = [], sites = DEFAULT_SITES, time = {} } = await chrome.storage.local.get(["log", "sites", "time"]);
-  renderTime(time);
-  renderSites(log, time);
-  $("sites").value = sites.join("\n");
-
-  const rec = log.filter((l) => l.outcome !== "unrecorded");
-  const n = (o) => rec.filter((l) => l.outcome === o).length;
-  const mins = (l) => Math.round((l.end - l.start) / 60000);
-  const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
-  const pct = (x) => (rec.length ? Math.round((100 * x) / rec.length) + "%" : "–");
-  const over = rec.filter((l) => mins(l) > l.estMin).length;
-
-  $("stats").innerHTML = "";
-  [
-    ["Visits", log.length],
-    ["Did what I came for", pct(n("yes"))],
-    ["Partly", pct(n("partly"))],
-    ["Wasted", pct(n("no"))],
-    ["Avg planned / actual", `${avg(rec.map((l) => l.estMin))} / ${avg(rec.map(mins))} min`],
-    ["Went over time", pct(over)],
-  ].forEach(([k, v]) => {
-    const d = document.createElement("div"); d.className = "stat";
-    d.innerHTML = "<b></b><span></span>";
-    d.querySelector("b").textContent = v; d.querySelector("span").textContent = k;
-    $("stats").append(d);
-  });
-
-  $("rows").innerHTML = "";
-  [...log].reverse().forEach((l) => {
-    const tr = document.createElement("tr");
-    [new Date(l.start).toLocaleString(), l.site, l.reason, l.estMin + "m", mins(l) + "m", l.outcome].forEach((v, i) => {
-      const td = document.createElement("td"); td.textContent = v;
-      if (i === 5) td.className = l.outcome;
-      tr.append(td);
-    });
-    $("rows").append(tr);
-  });
+  const { log = [], time = {}, sites = DEFAULT_SITES, settings = {} } = await chrome.storage.local.get(["log", "time", "sites", "settings"]);
+  DATA = { log, time, sites };
+  if (!sitesLoaded) {
+    $("sites").value = sites.join("\n");
+    $("delay").value = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
+    sitesLoaded = true;
+  }
+  renderAll();
 }
+
+document.querySelectorAll("#range button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("#range button").forEach((x) => x.classList.toggle("on", x === b));
+    state.range = b.dataset.r; state.page = 0;
+    renderAll();
+  };
+});
+$("fq").oninput = (e) => { state.q = e.target.value; state.page = 0; renderLog(); };
+$("fsite").onchange = (e) => { state.site = e.target.value; state.page = 0; renderLog(); };
+$("fout").onchange = (e) => { state.outcome = e.target.value; state.page = 0; renderLog(); };
+$("prev").onclick = () => { state.page--; renderLog(); };
+$("next").onclick = () => { state.page++; renderLog(); };
 
 $("save").onclick = async () => {
   const sites = $("sites").value.split("\n").map((s) => s.trim().toLowerCase().replace(/^www\./, "")).filter(Boolean);
   await chrome.storage.local.set({ sites });
   alert("Saved. Reload open tabs to apply.");
+};
+$("savedelay").onclick = async () => {
+  const n = Math.max(0, Math.min(120, Math.floor(Number($("delay").value) || 0)));
+  const { settings = {} } = await chrome.storage.local.get("settings");
+  await chrome.storage.local.set({ settings: { ...settings, delaySec: n } });
+  $("delay").value = n;
+  alert("Saved. Applies the next time the prompt appears.");
 };
 $("export").onclick = async () => {
   const { log = [] } = await chrome.storage.local.get("log");
@@ -170,4 +237,6 @@ $("export").onclick = async () => {
 $("clear").onclick = async () => {
   if (confirm("Delete the whole log?")) { await chrome.storage.local.set({ log: [] }); load(); }
 };
+
+chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.log || c.time)) load(); });
 load();

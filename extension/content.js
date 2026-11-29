@@ -48,9 +48,24 @@
     await store.set({ sessions });
   }
 
+  // read-modify-write on the live session, one at a time, so the heartbeat,
+  // the active-time flush and the "more time" button can't overwrite each other
+  let queue = Promise.resolve();
+  function patchSession(fn) {
+    queue = queue.then(async () => {
+      const { sessions = {} } = await store.get("sessions");
+      const s = sessions[site];
+      if (!s) return;
+      fn(s);
+      await store.set({ sessions });
+    }).catch(() => {});
+    return queue;
+  }
+
   async function finish(s, outcome, endTs = Date.now()) {
     const { log = [], sessions = {} } = await store.get(["log", "sessions"]);
-    log.push({ site, reason: s.reason, estMin: s.estMin, start: s.start, end: endTs, outcome });
+    log.push({ site, reason: s.reason, estMin: s.estMin, start: s.start, end: endTs,
+               active: Math.round((s.used || 0) / 1000), outcome });
     delete sessions[site];
     await store.set({ log, sessions });
   }
@@ -59,8 +74,7 @@
     if (document.hidden) return;
     const s = await getSession();
     if (!s) return render();
-    s.last = Date.now();
-    await setSession(s); // triggers render via storage listener
+    await patchSession((x) => { x.last = Date.now(); }); // triggers render via storage listener
   }
 
   // ---------- time tracking (active attention only) ----------
@@ -95,24 +109,39 @@
     const now = Date.now();
     const delta = Math.min(now - lastSample, SAMPLE_MS * 2);
     lastSample = now;
-    if (mode === "gate") return; // not browsing yet, still answering the prompt
+    if (mode === "gate" || mode === "overtime" || mode === "outcome") return; // answering a prompt, not browsing
     if (document.hidden || !document.hasFocus()) return;
     if (now - lastInput < INPUT_WINDOW_MS || mediaPlaying()) pendingMs += delta;
   }
 
   async function flush() {
     if (!site || pendingMs < 1000) return;
-    const secs = Math.round(pendingMs / 1000);
+    const ms = pendingMs;
+    const secs = Math.round(ms / 1000);
     pendingMs = 0;
     const { time = {} } = await store.get("time");
     const day = time[dayKey()] || (time[dayKey()] = {});
     day[site] = (day[site] || 0) + secs;
     await store.set({ time });
+    // the same active time counts against this session's budget
+    await patchSession((s) => { s.used = (s.used || 0) + ms; s.last = Date.now(); });
   }
 
   // ---------- rendering ----------
+  function loadFont() {
+    if (document.getElementById("waih-font")) return;
+    const url = (f) => chrome.runtime.getURL("fonts/" + f);
+    const st = document.createElement("style");
+    st.id = "waih-font";
+    st.textContent =
+      `@font-face{font-family:"WAIH Mono";font-weight:400;src:url(${url("jetbrains-mono-400.woff2")}) format("woff2")}` +
+      `@font-face{font-family:"WAIH Mono";font-weight:600;src:url(${url("jetbrains-mono-600.woff2")}) format("woff2")}`;
+    (document.head || document.documentElement).append(st);
+  }
+
   function ensureUI() {
     if (host_ui && host_ui.isConnected) return;
+    loadFont();
     host_ui = document.createElement("div");
     host_ui.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
     shadow = host_ui.attachShadow({ mode: "closed" });
@@ -142,9 +171,9 @@
     const s = await getSession();
     ensureUI();
     if (!s) return showGate();
-    const elapsedMin = (Date.now() - s.start) / 60000;
-    if (elapsedMin > s.estMin) return showOvertime(s, elapsedMin);
-    showBanner(s, elapsedMin);
+    const usedMin = ((s.used || 0) + pendingMs) / 60000; // active time, not wall-clock
+    if (usedMin > s.estMin) return showOvertime(s, usedMin);
+    showBanner(s, usedMin);
   }
 
   function modal(...kids) {
@@ -154,36 +183,53 @@
     return wrap;
   }
 
-  function showGate() {
+  async function showGate() {
     if (mode === "gate") return;
     mode = "gate";
+    const { settings = {} } = await store.get("settings");
+    if (mode !== "gate") return; // another tab started a session while we were loading
+    const delaySec = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
+
     const input = el("input", { type: "text", placeholder: "e.g. watch the React hooks talk", maxLength: 140 });
-    const mins = el("select");
-    [5, 10, 15, 30, 45, 60].forEach((m) => mins.append(el("option", { value: m, textContent: `${m} min` })));
-    mins.value = "15";
+    const mins = el("input", { type: "number", className: "mins", min: 1, max: 600, step: 1, value: settings.lastMin || 15 });
     const err = el("div", { className: "err" });
     const reality = el("div", { className: "reality" });
     fillReality(reality);
-    const go = el("button", { className: "primary", textContent: "Go" });
+    const go = el("button", { className: "primary", textContent: delaySec > 0 ? `Go (${delaySec})` : "Go", disabled: delaySec > 0 });
     const leave = el("button", { className: "ghost", textContent: "Never mind, leave" });
 
+    // forced pause: you can type meanwhile, but can't continue until it runs out
+    let remaining = delaySec;
+    const countdown = setInterval(() => {
+      if (!go.isConnected) return clearInterval(countdown);
+      if (document.hidden) return; // only counts while you're actually looking at it
+      remaining--;
+      if (remaining <= 0) { clearInterval(countdown); go.disabled = false; go.textContent = "Go"; err.textContent = ""; }
+      else go.textContent = `Go (${remaining})`;
+    }, 1000);
+
     const submit = async () => {
+      if (remaining > 0) { err.textContent = `Take a moment. You can continue in ${remaining}s.`; return; }
       const reason = input.value.trim();
       if (reason.length < 3) { err.textContent = "Give yourself an actual reason."; return; }
+      const n = Math.floor(Number(mins.value));
+      if (!(n >= 1 && n <= 600)) { err.textContent = "Enter a time between 1 and 600 minutes."; return; }
       const now = Date.now();
+      clearInterval(countdown);
       mode = null;
       stopPausing();
-      await setSession({ reason, estMin: Number(mins.value), start: now, last: now });
+      store.set({ settings: { ...settings, lastMin: n } });
+      await setSession({ reason, estMin: n, start: now, last: now, used: 0 });
     };
     go.onclick = submit;
-    input.onkeydown = (e) => { if (e.key === "Enter") submit(); };
-    leave.onclick = () => chrome.runtime.sendMessage({ type: "leave" });
+    input.onkeydown = mins.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+    leave.onclick = () => { clearInterval(countdown); chrome.runtime.sendMessage({ type: "leave" }); };
 
     modal(
       el("h1", { textContent: `What are you here to do on ${site}?` }),
       reality,
       input,
-      el("div", { className: "row" }, el("span", { textContent: "Time I'll give it:" }), mins),
+      el("div", { className: "row" }, el("span", { textContent: "Minutes I'll give it:" }), mins),
       err,
       el("div", { className: "row end" }, leave, go)
     );
@@ -199,16 +245,17 @@
     [["Today", st.today], ["7 days", st.week], ["All time", st.all]].forEach(([label, v]) => {
       box.append(el("div", { className: "rc" },
         el("b", { textContent: fmtSecs(v.secs) }),
-        el("span", { textContent: `${label} · ${v.visits} ${v.visits === 1 ? "open" : "opens"}` })));
+        el("span", { textContent: label }),
+        el("small", { textContent: `${v.visits} ${v.visits === 1 ? "open" : "opens"}` })));
     });
   }
 
-  function showBanner(s, elapsedMin) {
+  function showBanner(s, usedMin) {
     if (dragging) return;
     mode = "banner";
     stopPausing();
     clearUI();
-    const left = Math.max(0, Math.ceil(s.estMin - elapsedMin));
+    const left = Math.max(0, Math.ceil(s.estMin - usedMin));
     const done = el("button", { className: "mini", textContent: "Done" });
     done.onclick = () => askOutcome(s);
     const bar = el("div", { className: "banner" },
@@ -254,17 +301,17 @@
     });
   }
 
-  function showOvertime(s, elapsedMin) {
+  function showOvertime(s, usedMin) {
     mode = "overtime";
-    const actual = Math.round(elapsedMin);
+    const actual = Math.round(usedMin);
     const more = el("button", { className: "ghost", textContent: "10 more minutes" });
     const done = el("button", { className: "primary", textContent: "I'm done" });
-    more.onclick = async () => { mode = null; s.estMin = Math.ceil(elapsedMin) + 10; await setSession(s); };
+    more.onclick = async () => { mode = null; await patchSession((x) => { x.estMin = Math.ceil(usedMin) + 10; }); };
     done.onclick = () => askOutcome(s);
     modal(
       el("h1", { textContent: "Time check" }),
       el("p", { textContent: `You came here to: "${s.reason}"` }),
-      el("p", { className: "dim", textContent: `You planned ${s.estMin} min. It's been ${actual}.` }),
+      el("p", { className: "dim", textContent: `You planned ${s.estMin} min and have actually spent ${actual} here.` }),
       el("div", { className: "row end" }, more, done)
     );
     startPausing();
@@ -273,7 +320,9 @@
   function askOutcome(s) {
     mode = "outcome";
     const pick = async (outcome) => {
-      await finish(s, outcome);
+      await flush(); // fold in time not yet saved, so the log gets the real total
+      const { sessions = {} } = await store.get("sessions");
+      await finish(sessions[site] || s, outcome);
       mode = null;
       stopPausing();
       chrome.runtime.sendMessage({ type: "leave" });
@@ -296,29 +345,36 @@
   function stopPausing() { clearInterval(pauser); pauser = null; }
 
   const CSS = `
-    *{box-sizing:border-box;font-family:system-ui,sans-serif}
-    .wrap{position:fixed;inset:0;background:rgba(10,10,14,.92);display:flex;align-items:center;justify-content:center;pointer-events:auto}
-    .card{background:#1b1b22;color:#eee;border-radius:14px;padding:28px;width:min(460px,90vw);box-shadow:0 10px 40px #0008}
+    .wrap,.banner{--card:#fff;--fg:#1d1f27;--dim:#6b7080;--field:#f1f2f7;--line:#d9dce6;--accent:#4f46e5;--accent-fg:#fff;--bad:#c53030;--mini:#e8eaf2;--backdrop:rgba(235,237,244,.94)}
+    @media (prefers-color-scheme:dark){
+      .wrap,.banner{--card:#1b1b22;--fg:#eee;--dim:#9a9aa8;--field:#121218;--line:#3a3a48;--accent:#5b7cfa;--accent-fg:#fff;--bad:#ff7b7b;--mini:#2a2a35;--backdrop:rgba(10,10,14,.92)}
+    }
+    *{box-sizing:border-box;font-family:"WAIH Mono",ui-monospace,Menlo,Consolas,monospace}
+    .wrap{position:fixed;inset:0;background:var(--backdrop);display:flex;align-items:center;justify-content:center;pointer-events:auto}
+    .card{background:var(--card);color:var(--fg);border-radius:14px;padding:28px;width:min(460px,90vw);box-shadow:0 10px 40px #0004}
     h1{font-size:20px;margin:0 0 16px;font-weight:600}
-    p{margin:0 0 10px;font-size:15px} .dim{color:#9a9aa8}
-    input,select{width:100%;padding:10px 12px;border-radius:8px;border:1px solid #3a3a48;background:#121218;color:#eee;font-size:15px}
-    select{width:auto}
-    .row{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:#bbb}
+    p{margin:0 0 10px;font-size:15px} .dim{color:var(--dim)}
+    input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:15px}
+    .row{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:var(--dim)}
     .row.end{justify-content:flex-end}
-    button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid #3a3a48}
-    .primary{background:#5b7cfa;border-color:#5b7cfa;color:#fff}
-    .ghost{background:transparent;color:#ddd}
-    .reality{display:flex;gap:8px;margin:0 0 16px;color:#9a9aa8;font-size:13px}
-    .rc{flex:1;background:#121218;border-radius:8px;padding:8px 10px}
-    .rc b{display:block;font-size:18px;color:#eee;font-weight:600}
-    .err{color:#ff7b7b;font-size:13px;margin-top:8px;min-height:1em}
+    button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid var(--line)}
+    .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+    .ghost{background:transparent;color:var(--fg)}
+    .reality{display:flex;gap:8px;margin:0 0 16px;color:var(--dim);font-size:12px}
+    .rc{flex:1;background:var(--field);border-radius:8px;padding:8px 10px}
+    .rc b{display:block;font-size:18px;color:var(--fg);font-weight:600}
+    .rc span,.rc small{display:block} .rc small{margin-top:1px}
+    .mins{width:90px}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .err{color:var(--bad);font-size:13px;margin-top:8px;min-height:1em}
     .banner{position:fixed;bottom:14px;left:14px;cursor:grab;user-select:none;max-width:min(420px,80vw);display:flex;gap:8px;align-items:center;
-      background:#1b1b22ee;color:#eee;padding:7px 10px;border-radius:999px;font-size:13px;pointer-events:auto;
-      box-shadow:0 2px 12px #0006;border:1px solid #33333f}
-    .lbl{color:#9a9aa8} .why{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .left{color:#9a9aa8;white-space:nowrap}
-    .mini{padding:3px 10px;font-size:12px;background:#2a2a35;color:#eee;border-radius:999px}
+      background:var(--card);color:var(--fg);padding:7px 10px;border-radius:999px;font-size:13px;pointer-events:auto;
+      box-shadow:0 2px 12px #0004;border:1px solid var(--line)}
+    .lbl{color:var(--dim)} .why{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .left{color:var(--dim);white-space:nowrap}
+    .mini{padding:3px 10px;font-size:12px;background:var(--mini);color:var(--fg);border-radius:999px}
   `;
+
 
   init();
 })();

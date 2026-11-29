@@ -36,3 +36,9 @@ function siteStats(site, log, time) {
   }
   return out;
 }
+
+// Active seconds for a logged visit, or null for entries logged before active
+// tracking existed (their wall-clock duration would be misleading, so we don't guess).
+function entrySecs(l) {
+  return l.active != null ? l.active : null;
+}
