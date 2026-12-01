@@ -17,15 +17,46 @@
 
   const store = chrome.storage.local;
 
+  // After the extension is reloaded or updated, tabs that were already open keep running
+  // this (now orphaned) copy, and every chrome.* call throws "Extension context invalidated".
+  // Detect that, stop all timers and remove our overlay so the page is left usable.
+  const timers = [];
+  const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (_) { return false; } };
+  function shutdown() {
+    timers.forEach(clearInterval);
+    timers.length = 0;
+    stopPausing();
+    if (host_ui) host_ui.remove();
+  }
+
+  // A blocked site wins over everything else. The browser already redirects fresh
+  // navigations; this catches tabs that were open when the block was added (single-page
+  // sites never trigger a new navigation) and covers the case where a rule didn't install.
+  function blockedHit(list) {
+    return (list || []).find((s) => host === s || host.endsWith("." + s));
+  }
+  function goBlocked(hit) {
+    if (!alive()) return;
+    location.replace(chrome.runtime.getURL("blocked.html?site=" + encodeURIComponent(hit)));
+  }
+
   async function init() {
-    const { sites = DEFAULT_SITES, bannerPos: bp = null } = await store.get(["sites", "bannerPos"]);
+    const { sites = DEFAULT_SITES, bannerPos: bp = null, blocked = [] } =
+      await store.get(["sites", "bannerPos", "blocked"]);
+    const hit = blockedHit(blocked);
+    if (hit) return goBlocked(hit);
+    chrome.storage.onChanged.addListener((c, area) => {
+      if (!alive()) return shutdown();
+      if (area === "local" && c.blocked) { const h = blockedHit(c.blocked.newValue); if (h) goBlocked(h); }
+    });
     bannerPos = bp;
     site = sites.find((s) => host === s || host.endsWith("." + s));
     if (!site) return;
     chrome.storage.onChanged.addListener((c, area) => {
+      if (!alive()) return shutdown();
       if (area === "local" && c.sessions) render();
     });
-    setInterval(tick, TICK_MS);
+    timers.push(setInterval(tick, TICK_MS));
     trackAttention();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
     render();
@@ -71,6 +102,7 @@
   }
 
   async function tick() {
+    if (!alive()) return shutdown();
     if (document.hidden) return;
     const s = await getSession();
     if (!s) return render();
@@ -99,13 +131,14 @@
   function trackAttention() {
     ["mousemove", "keydown", "scroll", "click", "wheel", "touchstart"].forEach((e) =>
       window.addEventListener(e, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
-    setInterval(sample, SAMPLE_MS);
-    setInterval(flush, FLUSH_MS);
+    timers.push(setInterval(sample, SAMPLE_MS));
+    timers.push(setInterval(flush, FLUSH_MS));
     document.addEventListener("visibilitychange", () => { sample(); if (document.hidden) flush(); });
     window.addEventListener("pagehide", flush);
   }
 
   function sample() {
+    if (!alive()) return shutdown();
     const now = Date.now();
     const delta = Math.min(now - lastSample, SAMPLE_MS * 2);
     lastSample = now;
@@ -115,6 +148,7 @@
   }
 
   async function flush() {
+    if (!alive()) return shutdown();
     if (!site || pendingMs < 1000) return;
     const ms = pendingMs;
     const secs = Math.round(ms / 1000);
@@ -167,6 +201,7 @@
 
   async function render() {
     if (!site) return;
+    if (!alive()) return shutdown();
     if (mode === "outcome") return; // don't clobber the check-in question
     const s = await getSession();
     ensureUI();
@@ -190,6 +225,7 @@
     if (mode !== "gate") return; // another tab started a session while we were loading
     const delaySec = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
 
+    const aim = (settings.aim || "").trim();
     const input = el("input", { type: "text", placeholder: "e.g. watch the React hooks talk", maxLength: 140 });
     const mins = el("input", { type: "number", className: "mins", min: 1, max: 600, step: 1, value: settings.lastMin || 15 });
     const err = el("div", { className: "err" });
@@ -197,6 +233,14 @@
     fillReality(reality);
     const go = el("button", { className: "primary", textContent: delaySec > 0 ? `Go (${delaySec})` : "Go", disabled: delaySec > 0 });
     const leave = el("button", { className: "ghost", textContent: "Never mind, leave" });
+    const blockBtn = el("button", { className: "ghost", textContent: "Block this site" });
+    let armed = false;
+    blockBtn.onclick = async () => {
+      if (!armed) { armed = true; blockBtn.textContent = "Sure? Undoing takes 24h"; return; }
+      clearInterval(countdown);
+      await chrome.runtime.sendMessage({ type: "block", site });
+      location.reload();
+    };
 
     // forced pause: you can type meanwhile, but can't continue until it runs out
     let remaining = delaySec;
@@ -227,11 +271,12 @@
 
     modal(
       el("h1", { textContent: `What are you here to do on ${site}?` }),
+      ...(aim ? [el("p", { className: "aim", textContent: `Your aim: ${aim}` })] : []),
       reality,
       input,
       el("div", { className: "row" }, el("span", { textContent: "Minutes I'll give it:" }), mins),
       err,
-      el("div", { className: "row end" }, leave, go)
+      el("div", { className: "row end" }, blockBtn, leave, go)
     );
     startPausing();
     setTimeout(() => input.focus(), 50);
@@ -356,7 +401,8 @@
     p{margin:0 0 10px;font-size:15px} .dim{color:var(--dim)}
     input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:15px}
     .row{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:var(--dim)}
-    .row.end{justify-content:flex-end}
+    .row.end{justify-content:flex-end;flex-wrap:wrap}
+    .aim{color:var(--accent);font-size:13px;font-weight:600;margin:-6px 0 14px}
     button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid var(--line)}
     .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
     .ghost{background:transparent;color:var(--fg)}

@@ -42,3 +42,13 @@ function siteStats(site, log, time) {
 function entrySecs(l) {
   return l.active != null ? l.active : null;
 }
+
+// Unblocking a site takes this long. Fixed on purpose: a setting you can lower is a loophole.
+const UNBLOCK_DELAY_MS = 24 * 60 * 60 * 1000;
+
+// "https://www.YouTube.com/watch?v=1" -> "youtube.com"; "" if it isn't a domain.
+function normalizeSite(input) {
+  const s = String(input || "").trim().toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\./, "").split(/[/?#:]/)[0];
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s) ? s : "";
+}

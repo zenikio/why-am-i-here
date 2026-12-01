@@ -2,7 +2,7 @@ const DEFAULT_SITES = ["youtube.com","reddit.com","x.com","twitter.com","instagr
 const PAGE_SIZE = 15;
 const $ = (id) => document.getElementById(id);
 const state = { range: "7", page: 0, q: "", site: "", outcome: "" };
-let DATA = { log: [], time: {}, sites: DEFAULT_SITES };
+let DATA = { log: [], time: {}, sites: DEFAULT_SITES, blocked: [], pendingUnblock: {}, settings: {} };
 let sitesLoaded = false;
 
 const color = (site) => {
@@ -189,15 +189,58 @@ function renderLog() {
   $("next").disabled = state.page >= pages - 1;
 }
 
-function renderAll() { renderSummary(); renderSiteBars(); renderByDay(); renderSites(); syncSiteFilter(); renderLog(); }
+// ---------- blocked sites ----------
+const btn = (label, onclick) => h("button", { className: "btn", textContent: label, onclick });
+
+function renderBlocked() {
+  const { blocked, pendingUnblock } = DATA;
+  const box = $("blockedlist");
+  if (!blocked.length) return box.replaceChildren(h("div", { className: "empty", textContent: "No sites blocked." }));
+  box.replaceChildren(...blocked.map((site) => {
+    const at = pendingUnblock[site];
+    const row = h("div", { className: "brow" }, h("span", { className: "bsite", textContent: site }));
+    if (at) {
+      row.append(
+        h("span", { className: "note", textContent: `unblocks in ${fmtSecs(Math.max(0, at - Date.now()) / 1000)}` }),
+        btn("Cancel unblock", async () => {
+          const { pendingUnblock: p = {} } = await chrome.storage.local.get("pendingUnblock");
+          delete p[site];
+          await chrome.storage.local.set({ pendingUnblock: p });
+        }));
+    } else {
+      row.append(btn("Unblock…", async () => {
+        const hrs = UNBLOCK_DELAY_MS / 3600000;
+        if (!confirm(`${site} stays blocked for ${hrs} more hours, then it's unblocked. You can cancel any time before that. Continue?`)) return;
+        const { pendingUnblock: p = {} } = await chrome.storage.local.get("pendingUnblock");
+        p[site] = Date.now() + UNBLOCK_DELAY_MS;
+        await chrome.storage.local.set({ pendingUnblock: p });
+      }));
+    }
+    return row;
+  }));
+}
+
+async function addBlock() {
+  const site = normalizeSite($("blockin").value);
+  if (!site) { alert("Enter a site like reddit.com"); return; }
+  const { blocked = [], pendingUnblock = {} } = await chrome.storage.local.get(["blocked", "pendingUnblock"]);
+  if (!blocked.includes(site)) blocked.push(site);
+  delete pendingUnblock[site];
+  await chrome.storage.local.set({ blocked, pendingUnblock });
+  $("blockin").value = "";
+}
+
+function renderAll() { renderBlocked(); renderSummary(); renderSiteBars(); renderByDay(); renderSites(); syncSiteFilter(); renderLog(); }
 
 // ---------- data + wiring ----------
 async function load() {
-  const { log = [], time = {}, sites = DEFAULT_SITES, settings = {} } = await chrome.storage.local.get(["log", "time", "sites", "settings"]);
-  DATA = { log, time, sites };
+  const { log = [], time = {}, sites = DEFAULT_SITES, settings = {}, blocked = [], pendingUnblock = {} } =
+    await chrome.storage.local.get(["log", "time", "sites", "settings", "blocked", "pendingUnblock"]);
+  DATA = { log, time, sites, blocked, pendingUnblock, settings };
   if (!sitesLoaded) {
     $("sites").value = sites.join("\n");
     $("delay").value = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
+    $("aim").value = settings.aim || "";
     sitesLoaded = true;
   }
   renderAll();
@@ -221,6 +264,47 @@ $("save").onclick = async () => {
   await chrome.storage.local.set({ sites });
   alert("Saved. Reload open tabs to apply.");
 };
+$("blockadd").onclick = addBlock;
+$("blockin").onkeydown = (e) => { if (e.key === "Enter") addBlock(); };
+// picture for the block page: resized in the page, kept in chrome.storage.local only
+function resizeToDataUrl(file, maxSide = 1920) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("not an image")); };
+    img.src = url;
+  });
+}
+function showAimPreview(dataUrl) {
+  $("aimpreview").hidden = !dataUrl;
+  if (dataUrl) $("aimpreview").src = dataUrl;
+}
+$("aimfile").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const aimImage = await resizeToDataUrl(f);
+    await chrome.storage.local.set({ aimImage });
+    showAimPreview(aimImage);
+  } catch (_) { alert("Couldn't read that file as an image."); }
+  e.target.value = "";
+};
+$("aimclear").onclick = async () => { await chrome.storage.local.remove("aimImage"); showAimPreview(null); };
+chrome.storage.local.get("aimImage").then(({ aimImage }) => showAimPreview(aimImage));
+
+$("saveaim").onclick = async () => {
+  const { settings = {} } = await chrome.storage.local.get("settings");
+  await chrome.storage.local.set({ settings: { ...settings, aim: $("aim").value.trim() } });
+  alert("Saved.");
+};
 $("savedelay").onclick = async () => {
   const n = Math.max(0, Math.min(120, Math.floor(Number($("delay").value) || 0)));
   const { settings = {} } = await chrome.storage.local.get("settings");
@@ -238,5 +322,5 @@ $("clear").onclick = async () => {
   if (confirm("Delete the whole log?")) { await chrome.storage.local.set({ log: [] }); load(); }
 };
 
-chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.log || c.time)) load(); });
+chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.log || c.time || c.blocked || c.pendingUnblock)) load(); });
 load();
