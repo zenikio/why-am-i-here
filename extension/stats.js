@@ -43,6 +43,22 @@ function entrySecs(l) {
   return l.active != null ? l.active : null;
 }
 
+// Registrable-ish domain used to group a site's subdomains into one session:
+// docs.google.com -> google.com, foo.co.uk -> foo.co.uk. Good enough without a public-suffix list.
+function baseDomain(host) {
+  const p = String(host).split(".");
+  if (p.length <= 2) return host;
+  const second = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "or", "ne", "go"]);
+  const n = p[p.length - 1].length === 2 && second.has(p[p.length - 2]) ? 3 : 2;
+  return p.slice(-n).join(".");
+}
+
+// Addresses we never prompt on: local dev servers, intranet and raw IPs.
+function isLocalHost(host) {
+  return host === "localhost" || host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+    /\.(local|localhost|internal|lan)$/.test(host);
+}
+
 // Unblocking a site takes this long. Fixed on purpose: a setting you can lower is a loophole.
 const UNBLOCK_DELAY_MS = 24 * 60 * 60 * 1000;
 

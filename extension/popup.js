@@ -31,11 +31,18 @@ function item(main, meta, outcome) {
   const live = Object.entries(sessions).filter(([, s]) => Date.now() - s.last < 30 * 60000);
   if (!live.length) $("active").innerHTML = '<div class="empty">No active sessions.</div>';
   live.forEach(([site, s]) =>
-    $("active").append(item(s.reason, `${site} · ${Math.round((s.used || 0) / 60000)} of ${s.estMin} min`)));
+    $("active").append(item(s.reason, `${site} · ${Math.round((s.used || 0) / 60000)} of ${s.estMin + (s.added || 0)} min`)));
 
   const recent = [...log].reverse().slice(0, 3);
   if (!recent.length) $("recent").innerHTML = '<div class="empty">Nothing yet.</div>';
   recent.forEach((l) => $("recent").append(item(l.reason, l.site + (mins(l) === null ? "" : ` · ${mins(l)}m`), l.outcome)));
+
+  const { settings = {} } = await chrome.storage.local.get("settings");
+  $("trackall").checked = settings.trackAll !== false;
+  $("trackall").onchange = async (e) => {
+    const { settings: cur = {} } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...cur, trackAll: e.target.checked } });
+  };
 
   $("full").onclick = () => { chrome.runtime.openOptionsPage(); window.close(); };
 })();

@@ -1,46 +1,65 @@
 # why am i here
 
-a browser extension that asks **what you came to do** before a distracting site loads, keeps your answer on screen while you browse, and checks in when your time is up. it never blocks anything. it only makes you decide.
+a browser extension that asks **what you came to do** on every website you open, keeps your answer in view while you browse, and checks in when your time is up. it can also block the sites that give you nothing. because what are you really doing on a website where you have no intent to be?
 
 ## how it works
 
-1. **ask:** on a watched site (youtube, reddit, x, ...), an overlay asks what you're here for and how many minutes you'll give it (you type the number). it also shows how much time and how many opens that site has already cost you today, over 7 days and overall. media is paused until you answer.
-2. **pause:** "go" stays locked for a few seconds (15 by default) so you can't type something and rush through. you can type while it counts down. change it, or set it to 0, in the settings on the history page.
-3. **remind:** a small draggable banner shows your reason and the time you have left.
-4. **check in:** when your time is up, you get your own words back ("you came here to: ...") and choose to take 10 more minutes or finish.
-5. **reflect:** when you finish, you say whether you did what you came for.
+1. **ask:** open a site and an overlay asks what you're here for and how many minutes you'll give it. it shows your aim, plus how much time and how many opens that site has already cost you today, over 7 days and overall. media is paused until you answer.
+2. **pause:** "go" stays locked for a few seconds (15 by default) so you can't type something and rush through.
+3. **remind:** a small draggable ring shows the minutes left. hover it for your reason, a live countdown, **+1 min**, **+5 min** and **done**. in the last minute the ring turns red and counts seconds.
+4. **check in:** when time is up, you get your own words back and choose **+1**, **+5**, your own number of minutes, or finish. added minutes are kept apart from your plan, so going over still shows.
+5. **reflect:** when you finish, you say whether you did what you came for. clicked done by mistake? "keep going" (or esc) takes you back.
 
-your time budget counts **active time**, not the clock. it only runs while the tab is visible, the window is focused, and you're interacting or watching something. background tabs add nothing.
+your time budget counts **active time**, not the clock. it only runs while the tab is visible, the window is focused, and you're interacting or watching something.
 
-## the toolbar popup
+## every website, or only some
 
-click the toolbar icon for today's summary: visits, how often you did what you came for, active minutes, any session running now, and your last few visits. from there you can open the full history page.
+asking on every website is the default. if you don't want that, turn off **ask on every website** in the toolbar popup or in the settings, and only your watched sites will ask and be timed.
 
-## the history page
+when asking everywhere:
 
-- a range switcher (today, 7 days, 30 days, all) that scopes everything below it
-- summary cards and an outcome bar (did it, partly, no)
-- time per site, and a stacked per-day chart for the last 7 or 30 days
-- a compact table of sites with time, opens, how often you did what you came for, and your latest reason
-- the full log, with search and site and outcome filters, paginated
-- settings: watched sites, the pause length, json export, clear log
+- a session covers a whole domain, so moving between subdomains doesn't ask again.
+- local dev servers, raw ip addresses and windows opened by another page (such as sign-in pop-ups) are left alone.
+- you can keep a **never ask** list for places like your bank. those sites get no prompt and no tracking.
 
-the prompt, popup and history page follow your browser's light or dark theme and use jetbrains mono.
+## blocking
+
+add a site under **blocked sites** on the history page, or use **block this site** on the prompt. it's strict:
+
+- no pass and no "continue anyway".
+- unblocking takes 24 hours. you can cancel the request at any time.
+- the block page fills the screen with your aim, your picture, how often you've tried to open the site, and the time it took from you before.
+
+## your aim
+
+write what you're working toward, and optionally add a picture of something that matters to you: family, a dream house, anything. the picture is resized and stored only in your browser.
+
+## popup and history
+
+the toolbar icon shows today's summary and any session running now. the full history page has:
+
+- today by default, plus 7 days, 30 days, all, or any specific day
+- summary cards, outcomes, time per site and a per-day chart
+- a table of sites, and a searchable, filterable log
+- settings: your aim and picture, blocked, watched and never-ask lists, the pause length, json export and clear log
+
+everything follows your browser's light or dark theme and uses jetbrains mono.
 
 ## install (development)
 
 1. clone this repo.
 2. open `chrome://extensions` (chrome, brave, edge) and enable **Developer mode**.
 3. click **Load unpacked** and select the `extension/` folder.
+4. reload any tabs that were already open.
 
-## notes
+## privacy and notes
 
-- everything is stored locally in `chrome.storage.local`. nothing leaves your browser.
-- a session is shared across tabs of the same site and ends after 30 minutes of inactivity (logged as `unrecorded`).
-- visits logged before active-time tracking have no reliable duration, so they show as `–` and are left out of the planned vs used stats.
-- the content script runs on all pages and checks the hostname against your list, which is what keeps the list editable.
+- everything is stored in `chrome.storage.local`. nothing is uploaded. when asking on every website, that includes a record of the sites you spend time on.
+- the extension needs access to all sites to show the prompt and to block.
+- a session is shared across tabs and ends after 30 minutes of inactivity (logged as `unrecorded`).
+- no extension can stop you from disabling it. blocking only protects you from the impulse.
 - the manifest `key` pins the extension id, so your data survives moving the folder.
-- firefox would need small manifest changes (not tested).
+- firefox would need changes (not tested).
 
 ## support
 

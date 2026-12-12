@@ -12,6 +12,7 @@
   let shadow = null;
   let mode = null;     // "gate" | "banner" | "overtime" | "outcome"
   let pauser = null;
+  let trackKey = null; // what active time is filed under: the watched entry, or the hostname
   let bannerPos = null; // {x, y} in px from top-left, once the user drags it
   let dragging = false;
 
@@ -41,8 +42,8 @@
   }
 
   async function init() {
-    const { sites = DEFAULT_SITES, bannerPos: bp = null, blocked = [] } =
-      await store.get(["sites", "bannerPos", "blocked"]);
+    const { sites = DEFAULT_SITES, bannerPos: bp = null, blocked = [], settings = {}, skip = [] } =
+      await store.get(["sites", "bannerPos", "blocked", "settings", "skip"]);
     const hit = blockedHit(blocked);
     if (hit) return goBlocked(hit);
     chrome.storage.onChanged.addListener((c, area) => {
@@ -50,14 +51,23 @@
       if (area === "local" && c.blocked) { const h = blockedHit(c.blocked.newValue); if (h) goBlocked(h); }
     });
     bannerPos = bp;
-    site = sites.find((s) => host === s || host.endsWith("." + s));
-    if (!site) return;
+    if (skip.some((s) => host === s || host.endsWith("." + s))) return; // "never ask" list
+    const watched = sites.find((s) => host === s || host.endsWith("." + s));
+    const askAll = settings.trackAll !== false; // default: ask on every website
+    if (watched) site = watched;
+    else if (askAll) {
+      // Leave local dev servers alone, and sign-in / payment pop-ups (opened by another
+      // window) so they can finish without a prompt in the way.
+      if (isLocalHost(host) || window.opener) return;
+      site = baseDomain(host);
+    } else return;
+    trackKey = site;
+    trackAttention();
     chrome.storage.onChanged.addListener((c, area) => {
       if (!alive()) return shutdown();
       if (area === "local" && c.sessions) render();
     });
     timers.push(setInterval(tick, TICK_MS));
-    trackAttention();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
     render();
   }
@@ -95,7 +105,7 @@
 
   async function finish(s, outcome, endTs = Date.now()) {
     const { log = [], sessions = {} } = await store.get(["log", "sessions"]);
-    log.push({ site, reason: s.reason, estMin: s.estMin, start: s.start, end: endTs,
+    log.push({ site, reason: s.reason, estMin: s.estMin, added: s.added || 0, start: s.start, end: endTs,
                active: Math.round((s.used || 0) / 1000), outcome });
     delete sessions[site];
     await store.set({ log, sessions });
@@ -113,7 +123,7 @@
   // Counts time only while the tab is visible, the window is focused, and you're
   // interacting (or a video is playing). Background tabs add nothing.
   const INPUT_WINDOW_MS = 60 * 1000;
-  const SAMPLE_MS = 5 * 1000;
+  const SAMPLE_MS = 1000; // one-second steps so the hover countdown ticks
   const FLUSH_MS = 30 * 1000;
   let lastInput = 0;
   let lastSample = Date.now();
@@ -140,25 +150,29 @@
   function sample() {
     if (!alive()) return shutdown();
     const now = Date.now();
-    const delta = Math.min(now - lastSample, SAMPLE_MS * 2);
+    const delta = Math.min(now - lastSample, 5000);
     lastSample = now;
     if (mode === "gate" || mode === "overtime" || mode === "outcome") return; // answering a prompt, not browsing
     if (document.hidden || !document.hasFocus()) return;
     if (now - lastInput < INPUT_WINDOW_MS || mediaPlaying()) pendingMs += delta;
+    updateBanner();
+    // show the time check as soon as the budget runs out, not at the next save
+    if (mode === "banner" && liveSession && (liveSession.used || 0) + pendingMs >= budgetMin(liveSession) * 60000) flush();
   }
 
   async function flush() {
     if (!alive()) return shutdown();
-    if (!site || pendingMs < 1000) return;
+    if (!trackKey || pendingMs < 1000) return;
     const ms = pendingMs;
     const secs = Math.round(ms / 1000);
     pendingMs = 0;
+    if (liveSession) liveSession.used = (liveSession.used || 0) + ms; // keep the countdown from jumping back while saving
     const { time = {} } = await store.get("time");
     const day = time[dayKey()] || (time[dayKey()] = {});
-    day[site] = (day[site] || 0) + secs;
+    day[trackKey] = (day[trackKey] || 0) + secs;
     await store.set({ time });
     // the same active time counts against this session's budget
-    await patchSession((s) => { s.used = (s.used || 0) + ms; s.last = Date.now(); });
+    if (site) await patchSession((s) => { s.used = (s.used || 0) + ms; s.last = Date.now(); });
   }
 
   // ---------- rendering ----------
@@ -207,8 +221,8 @@
     ensureUI();
     if (!s) return showGate();
     const usedMin = ((s.used || 0) + pendingMs) / 60000; // active time, not wall-clock
-    if (usedMin > s.estMin) return showOvertime(s, usedMin);
-    showBanner(s, usedMin);
+    if (usedMin >= budgetMin(s)) return showOvertime(s, usedMin);
+    showBanner(s);
   }
 
   function modal(...kids) {
@@ -295,38 +309,90 @@
     });
   }
 
-  function showBanner(s, usedMin) {
-    if (dragging) return;
+  // planned minutes plus whatever was added later; estMin itself stays the original plan
+  const budgetMin = (s) => s.estMin + (s.added || 0);
+  let widget = null;     // banner nodes, updated in place so hovering/clicking isn't interrupted
+  let liveSession = null;
+
+  function extend(minutes) {
+    return patchSession((x) => {
+      // count from now if the budget is already used up, so "+1" really gives one more minute
+      const used = Math.ceil((x.used || 0) / 60000);
+      x.added = Math.max(budgetMin(x), used) + minutes - x.estMin;
+    });
+  }
+
+  function buildBanner() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 44 44");
+    const circle = (cls) => {
+      const n = document.createElementNS(NS, "circle");
+      Object.entries({ class: cls, cx: 22, cy: 22, r: 19 }).forEach(([k, v]) => n.setAttribute(k, v));
+      svg.append(n);
+      return n;
+    };
+    circle("track");
+    const arc = circle("arc");
+    const num = el("span", { className: "num" });
+    const why = el("div", { className: "why" });
+    const left = el("div", { className: "left" });
+    const plus = (m) => el("button", { className: "mini", textContent: `+${m} min`, onclick: () => extend(m) });
+    const done = el("button", { className: "mini", textContent: "Done", onclick: () => askOutcome(liveSession) });
+    const panel = el("div", { className: "panel" },
+      el("div", { className: "pbox" },
+        el("div", { className: "lbl", textContent: "Here for" }), why, left,
+        el("div", { className: "acts" }, plus(1), plus(5), done)));
+    const root = el("div", { className: "banner" }, el("div", { className: "ring" }, svg, num), panel);
+    return { root, arc, num, why, left };
+  }
+
+  function updateBanner() {
+    if (mode !== "banner" || !widget || !liveSession) return;
+    const budget = budgetMin(liveSession);
+    const used = ((liveSession.used || 0) + pendingMs) / 60000;
+    const remaining = Math.max(0, budget - used); // minutes
+    const secs = Math.ceil(remaining * 60);
+    const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    const length = 2 * Math.PI * 19;
+    widget.arc.style.strokeDasharray = length;
+    widget.arc.style.strokeDashoffset = length * (1 - Math.min(1, remaining / budget));
+    const lastMinute = secs <= 60;
+    widget.num.textContent = lastMinute ? secs : Math.ceil(remaining); // minutes at rest, seconds at the end
+    widget.left.textContent = `${clock} of ${budget} min left`;
+    widget.why.textContent = liveSession.reason;
+    widget.root.classList.toggle("low", lastMinute);
+  }
+
+  function showBanner(s) {
+    liveSession = s;
     mode = "banner";
     stopPausing();
-    clearUI();
-    const left = Math.max(0, Math.ceil(s.estMin - usedMin));
-    const done = el("button", { className: "mini", textContent: "Done" });
-    done.onclick = () => askOutcome(s);
-    const bar = el("div", { className: "banner" },
-      el("span", { className: "lbl", textContent: "Here for:" }),
-      el("span", { className: "why", textContent: s.reason, title: s.reason }),
-      el("span", { className: "left", textContent: `${left}m left` }),
-      done
-    );
-    placeBanner(bar);
-    makeDraggable(bar);
-    shadow.append(bar);
+    if (!widget || !widget.root.isConnected) {
+      clearUI();
+      widget = buildBanner();
+      shadow.append(widget.root);
+      makeDraggable(widget.root);
+      placeBanner(widget.root);
+    }
+    updateBanner();
   }
 
   function placeBanner(bar) {
     if (!bannerPos) return; // default: bottom-left via CSS
-    const x = Math.min(Math.max(0, bannerPos.x), window.innerWidth - 80);
-    const y = Math.min(Math.max(0, bannerPos.y), window.innerHeight - 40);
+    const x = Math.min(Math.max(0, bannerPos.x), window.innerWidth - 56);
+    const y = Math.min(Math.max(0, bannerPos.y), window.innerHeight - 56);
     bar.style.left = x + "px";
     bar.style.top = y + "px";
     bar.style.bottom = "auto";
+    // open the hover panel toward the middle of the screen so it never runs off the edge
+    bar.classList.toggle("flip-x", x > window.innerWidth / 2);
+    bar.classList.toggle("flip-y", y < window.innerHeight / 2);
   }
 
   function makeDraggable(bar) {
-    bar.title = "Drag to move";
     bar.addEventListener("mousedown", (e) => {
-      if (e.target.tagName === "BUTTON") return;
+      if (e.target.closest("button")) return;
       e.preventDefault();
       dragging = true;
       const r = bar.getBoundingClientRect();
@@ -349,15 +415,21 @@
   function showOvertime(s, usedMin) {
     mode = "overtime";
     const actual = Math.round(usedMin);
-    const more = el("button", { className: "ghost", textContent: "10 more minutes" });
     const done = el("button", { className: "primary", textContent: "I'm done" });
-    more.onclick = async () => { mode = null; await patchSession((x) => { x.estMin = Math.ceil(usedMin) + 10; }); };
     done.onclick = () => askOutcome(s);
+    const give = async (m) => { mode = null; stopPausing(); await extend(m); };
+    const quick = (m) => el("button", { className: "ghost", textContent: `+${m} min`, onclick: () => give(m) });
+    const own = el("input", { type: "number", className: "mins", min: 1, max: 600, step: 1, placeholder: "min" });
+    const add = el("button", { className: "ghost", textContent: "Add" });
+    const addOwn = () => { const m = Math.floor(Number(own.value)); if (m >= 1 && m <= 600) give(m); else own.focus(); };
+    add.onclick = addOwn;
+    own.onkeydown = (e) => { if (e.key === "Enter") addOwn(); };
     modal(
       el("h1", { textContent: "Time check" }),
       el("p", { textContent: `You came here to: "${s.reason}"` }),
-      el("p", { className: "dim", textContent: `You planned ${s.estMin} min and have actually spent ${actual} here.` }),
-      el("div", { className: "row end" }, more, done)
+      el("p", { className: "dim", textContent: `You planned ${s.estMin} min${s.added ? ` (+${s.added} added)` : ""} and have actually spent ${actual} here.` }),
+      el("div", { className: "row" }, el("span", { textContent: "Need more?" }), quick(1), quick(5), own, add),
+      el("div", { className: "row end" }, done)
     );
     startPausing();
   }
@@ -373,11 +445,16 @@
       chrome.runtime.sendMessage({ type: "leave" });
     };
     const btn = (label, v) => el("button", { className: "ghost", textContent: label, onclick: () => pick(v) });
-    modal(
+    // misclicked "Done": go back without logging anything
+    const back = () => { mode = null; stopPausing(); render(); };
+    const backBtn = el("button", { className: "ghost back", textContent: "← Keep going", onclick: back });
+    const wrap = modal(
       el("h1", { textContent: "Did you do what you came for?" }),
       el("p", { className: "dim", textContent: `"${s.reason}"` }),
-      el("div", { className: "row end" }, btn("No", "no"), btn("Partly", "partly"), btn("Yes", "yes"))
+      el("div", { className: "row end" }, backBtn, btn("No", "no"), btn("Partly", "partly"), btn("Yes", "yes"))
     );
+    wrap.onkeydown = (e) => { if (e.key === "Escape") back(); };
+    backBtn.focus();
     startPausing();
   }
 
@@ -401,7 +478,7 @@
     p{margin:0 0 10px;font-size:15px} .dim{color:var(--dim)}
     input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:15px}
     .row{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:var(--dim)}
-    .row.end{justify-content:flex-end;flex-wrap:wrap}
+    .row{flex-wrap:wrap} .row.end{justify-content:flex-end} .back{margin-right:auto}
     .aim{color:var(--accent);font-size:13px;font-weight:600;margin:-6px 0 14px}
     button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid var(--line)}
     .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
@@ -413,12 +490,23 @@
     .mins{width:90px}
     button:disabled{opacity:.45;cursor:not-allowed}
     .err{color:var(--bad);font-size:13px;margin-top:8px;min-height:1em}
-    .banner{position:fixed;bottom:14px;left:14px;cursor:grab;user-select:none;max-width:min(420px,80vw);display:flex;gap:8px;align-items:center;
-      background:var(--card);color:var(--fg);padding:7px 10px;border-radius:999px;font-size:13px;pointer-events:auto;
-      box-shadow:0 2px 12px #0004;border:1px solid var(--line)}
-    .lbl{color:var(--dim)} .why{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .left{color:var(--dim);white-space:nowrap}
-    .mini{padding:3px 10px;font-size:12px;background:var(--mini);color:var(--fg);border-radius:999px}
+    .banner{position:fixed;bottom:14px;left:14px;width:48px;height:48px;pointer-events:auto;cursor:grab;user-select:none;color:var(--fg)}
+    .ring{position:relative;width:48px;height:48px;border-radius:50%;background:var(--card);box-shadow:0 2px 12px #0005}
+    .ring svg{display:block;width:48px;height:48px;transform:rotate(-90deg)}
+    .ring circle{fill:none;stroke-width:4}
+    .track{stroke:var(--line)} .arc{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+    .low .arc{stroke:var(--bad)}
+    .num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+    .panel{display:none;position:absolute;left:100%;bottom:0;padding-left:8px}
+    .banner:hover .panel,.banner:focus-within .panel{display:block}
+    .flip-x .panel{left:auto;right:100%;padding-left:0;padding-right:8px}
+    .flip-y .panel{bottom:auto;top:0}
+    .pbox{width:250px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 4px 18px #0005;font-size:12px;cursor:default}
+    .lbl,.left{color:var(--dim)}
+    .left{font-variant-numeric:tabular-nums}
+    .why{font-weight:600;font-size:13px;margin:2px 0;overflow-wrap:anywhere}
+    .acts{display:flex;gap:6px;margin-top:8px}
+    .mini{padding:4px 8px;font-size:12px;background:var(--mini);color:var(--fg);border-radius:999px;white-space:nowrap}
   `;
 
 

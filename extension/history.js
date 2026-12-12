@@ -1,7 +1,9 @@
 const DEFAULT_SITES = ["youtube.com","reddit.com","x.com","twitter.com","instagram.com","facebook.com","tiktok.com","netflix.com","twitch.tv","news.ycombinator.com"];
 const PAGE_SIZE = 15;
 const $ = (id) => document.getElementById(id);
-const state = { range: "7", page: 0, q: "", site: "", outcome: "" };
+const state = { range: "today", day: "", page: 0, q: "", site: "", outcome: "" };
+const SITE_LIMIT = 12;
+let showAllSites = false;
 let DATA = { log: [], time: {}, sites: DEFAULT_SITES, blocked: [], pendingUnblock: {}, settings: {} };
 let sitesLoaded = false;
 
@@ -22,20 +24,25 @@ function h(tag, props = {}, ...kids) {
 }
 
 // ---------- range ----------
-function startMs() {
+// The selected range as timestamps plus the matching YYYY-MM-DD keys (both ends inclusive-exclusive for ms).
+function bounds() {
   const d = new Date(); d.setHours(0, 0, 0, 0);
-  if (state.range === "today") return d.getTime();
-  if (state.range === "all") return 0;
-  d.setDate(d.getDate() - (Number(state.range) - 1));
-  return d.getTime();
+  if (state.range === "all") return { from: 0, to: Infinity, fromKey: "", toKey: "9999-99-99" };
+  if (state.range === "day") {
+    const [y, m, dd] = state.day.split("-").map(Number);
+    const from = new Date(y, m - 1, dd).getTime(), to = new Date(y, m - 1, dd + 1).getTime();
+    return { from, to, fromKey: state.day, toKey: state.day };
+  }
+  if (state.range !== "today") d.setDate(d.getDate() - (Number(state.range) - 1));
+  return { from: d.getTime(), to: Infinity, fromKey: dayKeyOf(d), toKey: "9999-99-99" };
 }
-const startKey = () => (startMs() ? dayKeyOf(new Date(startMs())) : "");
-const logRange = () => DATA.log.filter((l) => l.start >= startMs());
+const singleDay = () => state.range === "today" || state.range === "day";
+const logRange = () => { const b = bounds(); return DATA.log.filter((l) => l.start >= b.from && l.start < b.to); };
 
 function timeBySite() {
-  const out = {}, from = startKey();
+  const out = {}, b = bounds();
   for (const [day, sites] of Object.entries(DATA.time)) {
-    if (day < from) continue;
+    if (day < b.fromKey || day > b.toKey) continue;
     for (const [s, v] of Object.entries(sites)) out[s] = (out[s] || 0) + v;
   }
   return out;
@@ -81,28 +88,45 @@ function renderSiteBars() {
   const box = $("sitebars");
   if (!data.length) return box.replaceChildren(h("div", { className: "empty", textContent: "No tracked time in this range." }));
   const max = data[0][1];
-  box.replaceChildren(...data.map(([site, secs]) => {
+  const shown = showAllSites ? data : data.slice(0, SITE_LIMIT);
+  box.replaceChildren(...shown.map(([site, secs]) => {
     const fill = h("div", { className: "fill" });
     fill.style.cssText = `width:${(secs / max) * 100}%;background:${color(site)}`;
     return h("div", { className: "bar-row" },
       h("span", { className: "n", textContent: site }),
       h("div", { className: "track" }, fill),
       h("span", { className: "v", textContent: fmtSecs(secs) }));
-  }));
+  }), ...moreButton(data.length));
+}
+
+// "show all N" / "show top 12" toggle shared by the bars and the table
+function moreButton(total) {
+  if (total <= SITE_LIMIT) return [];
+  return [h("button", { className: "btn more", textContent: showAllSites ? `Show top ${SITE_LIMIT}` : `Show all ${total} sites`,
+    onclick: () => { showAllSites = !showAllSites; renderSiteBars(); renderSites(); } })];
 }
 
 function renderByDay() {
-  $("bydaywrap").hidden = state.range === "today";
-  if (state.range === "today") return;
+  $("bydaywrap").hidden = singleDay();
+  if (singleDay()) return;
   const n = state.range === "7" ? 7 : 30;
   $("bydaylabel").textContent = `last ${n} days`;
   const days = [];
   for (let i = n - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
   const maxTotal = Math.max(1, ...days.map((d) => sumVals(DATA.time[dayKeyOf(d)])));
   const seen = new Set();
+  // keep the 6 biggest sites of this period, fold everything else into "other"
+  const totals = {};
+  days.forEach((d) => Object.entries(DATA.time[dayKeyOf(d)] || {}).forEach(([s, v]) => { totals[s] = (totals[s] || 0) + v; }));
+  const top = new Set(Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([s]) => s));
+  const grouped = (data) => {
+    const out = {};
+    for (const [s, v] of Object.entries(data)) { const k = top.has(s) ? s : "other"; out[k] = (out[k] || 0) + v; }
+    return out;
+  };
 
   $("byday").replaceChildren(...days.map((d, i) => {
-    const data = DATA.time[dayKeyOf(d)] || {};
+    const data = grouped(DATA.time[dayKeyOf(d)] || {});
     const stack = h("div", { className: "stack" });
     stack.style.height = `${(sumVals(data) / maxTotal) * 130}px`;
     Object.entries(data).sort((a, b) => b[1] - a[1]).forEach(([site, secs]) => {
@@ -139,16 +163,18 @@ function renderSites() {
   }).sort((a, b) => b.secs - a.secs || b.opens - a.opens);
 
   const body = $("siterows");
-  if (!rows.length) return body.replaceChildren(h("tr", {}, h("td", { colSpan: 5, className: "empty", textContent: "Nothing in this range." })));
-  body.replaceChildren(...rows.map((r) => {
+  if (!rows.length) { $("sitemore").replaceChildren(); return body.replaceChildren(h("tr", {}, h("td", { colSpan: 5, className: "empty", textContent: "Nothing in this range." }))); }
+  $("sitemore").replaceChildren(...moreButton(rows.length));
+  const shownRows = showAllSites ? rows : rows.slice(0, SITE_LIMIT);
+  body.replaceChildren(...shownRows.map((r) => {
     const dot = h("span", { className: "dot" }); dot.style.background = color(r.site);
-    const tr = h("tr", { className: "click", title: "Filter the log to this site" },
+    const tr = h("tr", r.opens ? { className: "click", title: "Filter the log to this site" } : {},
       h("td", {}, dot, r.site),
       h("td", { className: "num", textContent: fmtSecs(r.secs) }),
-      h("td", { className: "num", textContent: r.opens }),
+      h("td", { className: "num", textContent: r.opens || "–" }),
       h("td", { className: "num", textContent: r.did }),
       h("td", { className: "reason", textContent: r.last ? r.last.reason : "" }));
-    tr.onclick = () => { state.site = r.site; state.page = 0; $("fsite").value = r.site; renderLog(); $("loghead").scrollIntoView({ behavior: "smooth" }); };
+    if (r.opens) tr.onclick = () => { state.site = r.site; state.page = 0; $("fsite").value = r.site; renderLog(); $("loghead").scrollIntoView({ behavior: "smooth" }); };
     return tr;
   }));
 }
@@ -180,7 +206,7 @@ function renderLog() {
     h("td", { textContent: new Date(l.start).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }), style: "white-space:nowrap" }),
     h("td", { textContent: l.site }),
     h("td", { className: "reason", textContent: l.reason, title: l.reason }),
-    h("td", { className: "num", textContent: `${l.estMin}m → ${entrySecs(l) === null ? "–" : fmtSecs(entrySecs(l))}`,
+    h("td", { className: "num", textContent: `${l.estMin}m${l.added ? ` (+${l.added})` : ""} → ${entrySecs(l) === null ? "–" : fmtSecs(entrySecs(l))}`,
       title: entrySecs(l) === null ? "Logged before active-time tracking, so no reliable duration" : "" }),
     h("td", {}, h("span", { className: "pill " + l.outcome, textContent: l.outcome })))));
 
@@ -234,13 +260,15 @@ function renderAll() { renderBlocked(); renderSummary(); renderSiteBars(); rende
 
 // ---------- data + wiring ----------
 async function load() {
-  const { log = [], time = {}, sites = DEFAULT_SITES, settings = {}, blocked = [], pendingUnblock = {} } =
-    await chrome.storage.local.get(["log", "time", "sites", "settings", "blocked", "pendingUnblock"]);
+  const { log = [], time = {}, sites = DEFAULT_SITES, settings = {}, blocked = [], pendingUnblock = {}, skip = [] } =
+    await chrome.storage.local.get(["log", "time", "sites", "settings", "blocked", "pendingUnblock", "skip"]);
   DATA = { log, time, sites, blocked, pendingUnblock, settings };
   if (!sitesLoaded) {
     $("sites").value = sites.join("\n");
     $("delay").value = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
     $("aim").value = settings.aim || "";
+    $("trackall").checked = settings.trackAll !== false;
+    $("skip").value = skip.join("\n");
     sitesLoaded = true;
   }
   renderAll();
@@ -249,10 +277,29 @@ async function load() {
 document.querySelectorAll("#range button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#range button").forEach((x) => x.classList.toggle("on", x === b));
-    state.range = b.dataset.r; state.page = 0;
+    $("daypick").value = ""; $("daypick").classList.remove("on");
+    state.range = b.dataset.r; state.day = ""; state.page = 0;
     renderAll();
   };
 });
+$("daypick").max = dayKeyOf(new Date());
+$("daypick").onchange = (e) => {
+  if (!e.target.value) return;
+  document.querySelectorAll("#range button").forEach((x) => x.classList.remove("on"));
+  e.target.classList.add("on");
+  state.range = "day"; state.day = e.target.value; state.page = 0;
+  renderAll();
+};
+$("saveskip").onclick = async () => {
+  const skip = [...new Set($("skip").value.split("\n").map(normalizeSite).filter(Boolean))];
+  await chrome.storage.local.set({ skip });
+  $("skip").value = skip.join("\n");
+  alert("Saved. Applies to pages loaded after this.");
+};
+$("trackall").onchange = async (e) => {
+  const { settings = {} } = await chrome.storage.local.get("settings");
+  await chrome.storage.local.set({ settings: { ...settings, trackAll: e.target.checked } });
+};
 $("fq").oninput = (e) => { state.q = e.target.value; state.page = 0; renderLog(); };
 $("fsite").onchange = (e) => { state.site = e.target.value; state.page = 0; renderLog(); };
 $("fout").onchange = (e) => { state.outcome = e.target.value; state.page = 0; renderLog(); };

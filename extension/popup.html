@@ -22,6 +22,7 @@
   .yes{color:var(--yes)}.partly{color:var(--partly)}.no{color:var(--no)}.unrecorded{color:var(--unrec)}
   .empty{color:var(--dim);padding:4px 0}
   button{width:100%;margin-top:14px;padding:9px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-size:13px;cursor:pointer}
+  .track{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--dim);font-size:11px;cursor:pointer}
   footer{display:flex;justify-content:space-between;margin-top:12px;font-size:11px}
   footer a{color:var(--dim);text-decoration:none} footer a:hover{color:var(--fg);text-decoration:underline}
 </style></head><body>
@@ -30,6 +31,7 @@
 <h2>Active now</h2><div id="active"></div>
 <h2>Recent</h2><div id="recent"></div>
 <button id="full">Open full history</button>
+<label class="track"><input type="checkbox" id="trackall"> Ask on every website</label>
 <footer>
   <a href="https://github.com/zenikio/why-am-i-here" target="_blank" rel="noopener">GitHub</a>
   <a href="https://razorpay.me/@zenik" target="_blank" rel="noopener">Support this project ♥</a>

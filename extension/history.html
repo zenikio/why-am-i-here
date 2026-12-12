@@ -18,6 +18,10 @@
   .seg{display:inline-flex;background:var(--card);border-radius:9px;padding:3px}
   .seg button{border:0;background:none;color:var(--dim);padding:6px 14px;border-radius:7px;cursor:pointer;font:inherit}
   .seg button.on{background:var(--bg);color:var(--fg);box-shadow:0 1px 3px #0003}
+  .rangebox{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .daypick{color:var(--dim);font-size:12px;display:flex;align-items:center;gap:6px}
+  .daypick input.on{outline:2px solid var(--accent)}
+  .more{margin-top:8px}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
   .stat{background:var(--card);border-radius:10px;padding:12px 14px}
   .stat b{display:block;font-size:22px;line-height:1.2} .stat span{display:block;font-size:13px} .stat small{display:block;color:var(--dim);font-size:11px;margin-top:1px}
@@ -58,8 +62,11 @@
 </style></head><body><main>
 <header>
   <div><h1>Why Am I Here</h1><div class="sub">Why you actually went there.</div></div>
-  <div class="seg" id="range">
-    <button data-r="today">Today</button><button data-r="7" class="on">7 days</button><button data-r="30">30 days</button><button data-r="all">All</button>
+  <div class="rangebox">
+    <div class="seg" id="range">
+      <button data-r="today" class="on">Today</button><button data-r="7">7 days</button><button data-r="30">30 days</button><button data-r="all">All</button>
+    </div>
+    <label class="daypick" title="Look at one specific day">or day <input type="date" id="daypick"></label>
   </div>
 </header>
 
@@ -78,6 +85,7 @@
 <h2>Sites <small>click a row to filter the log below</small></h2>
 <table><thead><tr><th>Site</th><th class="num">Time</th><th class="num">Opens</th><th class="num">Did it</th><th>Latest reason</th></tr></thead>
 <tbody id="siterows"></tbody></table>
+<div id="sitemore"></div>
 
 <h2 id="loghead">Log</h2>
 <div class="filters">
@@ -108,8 +116,12 @@
 <div id="blockedlist"></div>
 
 <details><summary>Settings and data</summary>
+  <p class="note"><label><input type="checkbox" id="trackall"> Ask why on <b>every</b> website (recommended). Off means the prompt and tracking only happen on the watched sites below. Applies to pages loaded after you change it.</label></p>
   <p class="note">Pause before you can continue (seconds). Type freely during it, but "Go" stays locked. Set 0 to turn it off.</p>
   <input type="number" id="delay" min="0" max="120" step="1" style="width:90px"> <button class="btn" id="savedelay">Save</button>
+  <p class="note" style="margin-top:18px">Never ask on these sites (only used when asking on every website; no prompt and no tracking), one per line. Local dev servers and sign-in pop-ups are skipped automatically.</p>
+  <textarea id="skip" style="height:80px" placeholder="e.g. mybank.com"></textarea>
+  <button class="btn" id="saveskip">Save never-ask list</button>
   <p class="note" style="margin-top:18px">Watched sites, one per line (e.g. <code>youtube.com</code>). Subdomains match automatically. Reload open tabs after saving.</p>
   <textarea id="sites"></textarea>
   <button class="btn" id="save">Save sites</button>
