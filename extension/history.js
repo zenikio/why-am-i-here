@@ -1,7 +1,7 @@
 const DEFAULT_SITES = ["youtube.com","reddit.com","x.com","twitter.com","instagram.com","facebook.com","tiktok.com","netflix.com","twitch.tv","news.ycombinator.com"];
 const PAGE_SIZE = 15;
 const $ = (id) => document.getElementById(id);
-const state = { range: "today", day: "", page: 0, q: "", site: "", outcome: "" };
+const state = { range: "today", day: "", page: 0, q: "", site: "" };
 const SITE_LIMIT = 12;
 let showAllSites = false;
 let DATA = { log: [], time: {}, sites: DEFAULT_SITES, blocked: [], pendingUnblock: {}, settings: {} };
@@ -14,7 +14,8 @@ const color = (site) => {
 };
 const sumVals = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const pct = (n, d) => (d ? Math.round((100 * n) / d) + "%" : "–");
-const OUTCOME_VAR = { yes: "--yes", partly: "--partly", no: "--no", unrecorded: "--unrec" };
+const RATE_VAR = { productive: "--yes", break: "--accent", life: "--partly", wasted: "--no", unrated: "--unrec" };
+const RATE_LABEL = { ...Object.fromEntries(RATINGS), unrated: "Unrated" };
 
 function h(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -51,35 +52,82 @@ function timeBySite() {
 // ---------- summary ----------
 function renderSummary() {
   const logs = logRange();
-  const rec = logs.filter((l) => l.outcome !== "unrecorded");
-  const cnt = (o) => rec.filter((l) => l.outcome === o).length;
   const secs = sumVals(timeBySite());
-  const timed = rec.filter((l) => entrySecs(l) !== null); // old entries have no real duration
+  const timed = logs.filter((l) => entrySecs(l) !== null); // old entries have no real duration
   const over = timed.filter((l) => entrySecs(l) / 60 > l.estMin).length;
   const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
 
   const cards = [
     ["Time spent", fmtSecs(secs), "active"],
     ["Opens", logs.length, "sessions"],
-    ["Did what I came for", pct(cnt("yes"), rec.length), `${cnt("yes")} of ${rec.length}`],
     ["Went over time", pct(over, timed.length), "used more than planned"],
     ["Planned / used", timed.length ? `${avg(timed.map((l) => l.estMin))} / ${avg(timed.map((l) => Math.round(entrySecs(l) / 60)))} min` : "–", "average per open"],
   ];
   $("cards").replaceChildren(...cards.map(([k, v, sub]) =>
     h("div", { className: "stat" }, h("b", { textContent: v }), h("span", { textContent: k }), h("small", { textContent: sub }))));
+}
 
-  const total = logs.length;
-  $("outbar").replaceChildren();
-  $("outlegend").replaceChildren();
-  ["yes", "partly", "no", "unrecorded"].forEach((o) => {
-    const n = logs.filter((l) => l.outcome === o).length;
-    if (!n) return;
-    const seg = h("div", { title: `${o}: ${n}` });
-    seg.style.cssText = `width:${(100 * n) / total}%;background:var(${OUTCOME_VAR[o]})`;
-    $("outbar").append(seg);
-    const dot = h("span", { className: "dot" }); dot.style.background = `var(${OUTCOME_VAR[o]})`;
-    $("outlegend").append(h("span", {}, dot, `${o} ${n}`));
+// ---------- ratings ----------
+// coloured segments for a { productive, break, wasted, unrated } split
+function ratingSegments(split, sizeProp) {
+  const total = sumVals(split);
+  return Object.entries(split).filter(([, v]) => v > 0).map(([k, v]) => {
+    const seg = h("div", { title: `${RATE_LABEL[k]}: ${fmtSecs(v)}` });
+    seg.style.background = `var(${RATE_VAR[k]})`;
+    seg.style[sizeProp] = `${(100 * v) / total}%`;
+    return seg;
   });
+}
+
+function renderRatings() {
+  const split = ratingSplit(logRange(), sumVals(timeBySite()));
+  $("ratecards").replaceChildren(...Object.entries(split).map(([k, v]) => {
+    const num = h("b", { textContent: fmtSecs(v) });
+    num.style.color = `var(${RATE_VAR[k]})`;
+    return h("div", { className: "stat" }, num, h("span", { textContent: RATE_LABEL[k] }),
+      h("small", { textContent: pct(v, sumVals(split)) }));
+  }));
+  $("ratebar").replaceChildren(...ratingSegments(split, "width"));
+}
+
+function renderRatingDays(days) {
+  const splits = days.map((d) => {
+    const key = dayKeyOf(d);
+    return ratingSplit(DATA.log.filter((l) => dayKeyOf(new Date(l.start)) === key), sumVals(DATA.time[key]));
+  });
+  const max = Math.max(1, ...splits.map(sumVals));
+  $("byrating").replaceChildren(...days.map((d, i) => {
+    const stack = h("div", { className: "stack" }, ...ratingSegments(splits[i], "height"));
+    stack.style.height = `${(sumVals(splits[i]) / max) * 130}px`;
+    const n = days.length;
+    const label = n === 7
+      ? d.toLocaleDateString(undefined, { weekday: "short" })
+      : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+    const tip = Object.entries(splits[i]).filter(([, v]) => v).map(([k, v]) => `${RATE_LABEL[k]} ${fmtSecs(v)}`).join(", ");
+    return h("div", { className: "day", title: `${d.toLocaleDateString()}: ${tip || "nothing"}` }, stack,
+      h("div", { textContent: n === 7 || i % 5 === n % 5 || i === n - 1 ? label : "", style: "margin-top:4px;white-space:nowrap" }));
+  }));
+  $("ratelegend").replaceChildren(...Object.keys(RATE_VAR).map((k) => {
+    const dot = h("span", { className: "dot" }); dot.style.background = `var(${RATE_VAR[k]})`;
+    return h("span", {}, dot, RATE_LABEL[k]);
+  }));
+}
+
+// change (or add) the rating of a logged visit
+async function rate(entry, rating) {
+  const { log = [] } = await chrome.storage.local.get("log");
+  const found = log.find((l) => l.start === entry.start && l.site === entry.site);
+  if (!found) return;
+  found.rating = rating || null;
+  await chrome.storage.local.set({ log });
+}
+
+function rateSelect(l) {
+  const sel = h("select", { onchange: (e) => rate(l, e.target.value) },
+    h("option", { value: "", textContent: "Unrated" }),
+    ...RATINGS.map(([value, textContent]) => h("option", { value, textContent })));
+  sel.value = l.rating || "";
+  return sel;
 }
 
 // ---------- charts ----------
@@ -113,6 +161,7 @@ function renderByDay() {
   $("bydaylabel").textContent = `last ${n} days`;
   const days = [];
   for (let i = n - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
+  renderRatingDays(days);
   const maxTotal = Math.max(1, ...days.map((d) => sumVals(DATA.time[dayKeyOf(d)])));
   const seen = new Set();
   // keep the 6 biggest sites of this period, fold everything else into "other"
@@ -157,9 +206,8 @@ function renderSites() {
   const names = new Set([...logs.map((l) => l.site), ...Object.keys(tbs)]);
   const rows = [...names].map((site) => {
     const mine = logs.filter((l) => l.site === site);
-    const rec = mine.filter((l) => l.outcome !== "unrecorded");
     const last = mine.length ? mine.reduce((a, b) => (b.start > a.start ? b : a)) : null;
-    return { site, secs: tbs[site] || 0, opens: mine.length, did: pct(rec.filter((l) => l.outcome === "yes").length, rec.length), last };
+    return { site, split: ratingSplit(mine, tbs[site] || 0), secs: tbs[site] || 0, opens: mine.length, last };
   }).sort((a, b) => b.secs - a.secs || b.opens - a.opens);
 
   const body = $("siterows");
@@ -172,7 +220,8 @@ function renderSites() {
       h("td", {}, dot, r.site),
       h("td", { className: "num", textContent: fmtSecs(r.secs) }),
       h("td", { className: "num", textContent: r.opens || "–" }),
-      h("td", { className: "num", textContent: r.did }),
+      h("td", { title: Object.entries(r.split).filter(([, v]) => v).map(([k, v]) => `${RATE_LABEL[k]} ${fmtSecs(v)}`).join(", ") },
+        h("div", { className: "split" }, ...ratingSegments(r.split, "width"))),
       h("td", { className: "reason", textContent: r.last ? r.last.reason : "" }));
     if (r.opens) tr.onclick = () => { state.site = r.site; state.page = 0; $("fsite").value = r.site; renderLog(); $("loghead").scrollIntoView({ behavior: "smooth" }); };
     return tr;
@@ -191,7 +240,7 @@ function syncSiteFilter() {
 function renderLog() {
   const q = state.q.trim().toLowerCase();
   const rows = logRange()
-    .filter((l) => (!state.site || l.site === state.site) && (!state.outcome || l.outcome === state.outcome) && (!q || l.reason.toLowerCase().includes(q)))
+    .filter((l) => (!state.site || l.site === state.site) && (!q || l.reason.toLowerCase().includes(q)))
     .sort((a, b) => b.start - a.start);
 
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -208,7 +257,7 @@ function renderLog() {
     h("td", { className: "reason", textContent: l.reason, title: l.reason }),
     h("td", { className: "num", textContent: `${l.estMin}m${l.added ? ` (+${l.added})` : ""} → ${entrySecs(l) === null ? "–" : fmtSecs(entrySecs(l))}`,
       title: entrySecs(l) === null ? "Logged before active-time tracking, so no reliable duration" : "" }),
-    h("td", {}, h("span", { className: "pill " + l.outcome, textContent: l.outcome })))));
+    h("td", {}, rateSelect(l)))));
 
   $("pageinfo").textContent = rows.length ? `${from + 1}–${from + slice.length} of ${rows.length}` : "";
   $("prev").disabled = state.page === 0;
@@ -256,9 +305,23 @@ async function addBlock() {
   $("blockin").value = "";
 }
 
-function renderAll() { renderBlocked(); renderSummary(); renderSiteBars(); renderByDay(); renderSites(); syncSiteFilter(); renderLog(); }
+function renderAll() { renderBlocked(); renderSummary(); renderRatings(); renderSiteBars(); renderByDay(); renderSites(); syncSiteFilter(); renderLog(); }
 
 // ---------- data + wiring ----------
+// A session left behind (tab closed) is normally logged on the next visit to that
+// site. Log it here too, so it shows up and can be rated.
+async function logLapsed() {
+  const { sessions = {}, log = [] } = await chrome.storage.local.get(["sessions", "log"]);
+  const stale = Object.entries(sessions).filter(([, s]) => Date.now() - s.last > 30 * 60000);
+  if (!stale.length) return;
+  for (const [site, s] of stale) {
+    log.push({ site, reason: s.reason, estMin: s.estMin, added: s.added || 0, start: s.start, end: s.last,
+               active: Math.round((s.used || 0) / 1000), outcome: "unrecorded", rating: null });
+    delete sessions[site];
+  }
+  await chrome.storage.local.set({ sessions, log });
+}
+
 async function load() {
   const { log = [], time = {}, sites = DEFAULT_SITES, settings = {}, blocked = [], pendingUnblock = {}, skip = [] } =
     await chrome.storage.local.get(["log", "time", "sites", "settings", "blocked", "pendingUnblock", "skip"]);
@@ -267,7 +330,7 @@ async function load() {
     $("sites").value = sites.join("\n");
     $("delay").value = Number.isFinite(settings.delaySec) ? settings.delaySec : 15;
     $("aim").value = settings.aim || "";
-    $("trackall").checked = settings.trackAll !== false;
+    $("trackall").checked = settings.askEverywhere === true;
     $("skip").value = skip.join("\n");
     sitesLoaded = true;
   }
@@ -298,11 +361,10 @@ $("saveskip").onclick = async () => {
 };
 $("trackall").onchange = async (e) => {
   const { settings = {} } = await chrome.storage.local.get("settings");
-  await chrome.storage.local.set({ settings: { ...settings, trackAll: e.target.checked } });
+  await chrome.storage.local.set({ settings: { ...settings, askEverywhere: e.target.checked } });
 };
 $("fq").oninput = (e) => { state.q = e.target.value; state.page = 0; renderLog(); };
 $("fsite").onchange = (e) => { state.site = e.target.value; state.page = 0; renderLog(); };
-$("fout").onchange = (e) => { state.outcome = e.target.value; state.page = 0; renderLog(); };
 $("prev").onclick = () => { state.page--; renderLog(); };
 $("next").onclick = () => { state.page++; renderLog(); };
 
@@ -370,4 +432,4 @@ $("clear").onclick = async () => {
 };
 
 chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.log || c.time || c.blocked || c.pendingUnblock)) load(); });
-load();
+logLapsed().then(load);

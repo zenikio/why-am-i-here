@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>How was that time?</title>
+<style>
+  @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(fonts/jetbrains-mono-400.woff2) format("woff2")}
+  @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(fonts/jetbrains-mono-600.woff2) format("woff2")}
+  :root{--bg:#fff;--fg:#1d1f27;--dim:#6b7080;--line:#d9dce6;--accent:#4f46e5}
+  @media (prefers-color-scheme:dark){:root{--bg:#14151a;--fg:#e8e9ee;--dim:#9096a6;--line:#2a2d38;--accent:#8b85ff}}
+  *{box-sizing:border-box}
+  body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:13px/1.5 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+  h1{font-size:16px;margin:0 0 4px}
+  .dim{color:var(--dim)} .why{font-weight:600;margin:2px 0 16px;overflow-wrap:anywhere}
+  .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  button{cursor:pointer;border-radius:8px;padding:10px;font:inherit;border:1px solid var(--line);background:transparent;color:var(--fg)}
+  button:hover,button:focus{border-color:var(--accent);outline:0}
+  .skip{margin-top:12px;border:0;padding:2px 0;color:var(--dim);text-decoration:underline;font-size:12px}
+</style></head><body>
+<h1>How was that time?</h1>
+<div class="dim" id="meta"></div>
+<div class="why" id="why"></div>
+<div class="g" id="btns"></div>
+<button class="skip" id="skip">skip</button>
+<script src="stats.js"></script>
+<script src="rate.js"></script>
+</body></html>

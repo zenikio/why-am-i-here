@@ -43,6 +43,8 @@
   tr.click{cursor:pointer} tr.click:hover td{background:var(--card)}
   .reason{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+  .split{display:flex;width:110px;height:8px;margin-top:6px;border-radius:4px;overflow:hidden;background:var(--card)}
+  td select{padding:2px 6px;font-size:12px}
   .yes{color:var(--yes)}.partly{color:var(--partly)}.no{color:var(--no)}.unrecorded{color:var(--unrec)}
   .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   input,select,textarea,button.btn{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
@@ -71,7 +73,10 @@
 </header>
 
 <div class="cards" id="cards"></div>
-<div class="outcome" id="outbar"></div><div class="legend" id="outlegend"></div>
+
+<h2>How the time went <small>your own rating of each session</small></h2>
+<div class="cards" id="ratecards"></div>
+<div class="outcome" id="ratebar"></div>
 
 <h2>Where the time went <small>active time only: tab visible, window focused, you're interacting or watching</small></h2>
 <div id="sitebars"></div>
@@ -80,10 +85,13 @@
   <h2>By day <small id="bydaylabel"></small></h2>
   <div class="days" id="byday"></div>
   <div class="legend" id="daylegend" style="margin-top:8px"></div>
+  <h2>By day, how it went</h2>
+  <div class="days" id="byrating"></div>
+  <div class="legend" id="ratelegend" style="margin-top:8px"></div>
 </div>
 
 <h2>Sites <small>click a row to filter the log below</small></h2>
-<table><thead><tr><th>Site</th><th class="num">Time</th><th class="num">Opens</th><th class="num">Did it</th><th>Latest reason</th></tr></thead>
+<table><thead><tr><th>Site</th><th class="num">Time</th><th class="num">Opens</th><th>How it went</th><th>Latest reason</th></tr></thead>
 <tbody id="siterows"></tbody></table>
 <div id="sitemore"></div>
 
@@ -91,9 +99,8 @@
 <div class="filters">
   <input type="search" id="fq" placeholder="Search reasons...">
   <select id="fsite"><option value="">All sites</option></select>
-  <select id="fout"><option value="">Any outcome</option><option>yes</option><option>partly</option><option>no</option><option>unrecorded</option></select>
 </div>
-<table><thead><tr><th>When</th><th>Site</th><th>Reason</th><th class="num">Planned → used</th><th>Did it</th></tr></thead>
+<table><thead><tr><th>When</th><th>Site</th><th>Reason</th><th class="num">Planned → used</th><th>Time was</th></tr></thead>
 <tbody id="logrows"></tbody></table>
 <div class="pager"><span id="pageinfo"></span><div><button class="btn" id="prev">← Newer</button><button class="btn" id="next">Older →</button></div></div>
 
@@ -116,7 +123,7 @@
 <div id="blockedlist"></div>
 
 <details><summary>Settings and data</summary>
-  <p class="note"><label><input type="checkbox" id="trackall"> Ask why on <b>every</b> website (recommended). Off means the prompt and tracking only happen on the watched sites below. Applies to pages loaded after you change it.</label></p>
+  <p class="note"><label><input type="checkbox" id="trackall"> Ask why on <b>every</b> website. Off (the default) means the prompt and tracking only happen on the watched sites below. Applies to pages loaded after you change it.</label></p>
   <p class="note">Pause before you can continue (seconds). Type freely during it, but "Go" stays locked. Set 0 to turn it off.</p>
   <input type="number" id="delay" min="0" max="120" step="1" style="width:90px"> <button class="btn" id="savedelay">Save</button>
   <p class="note" style="margin-top:18px">Never ask on these sites (only used when asking on every website; no prompt and no tracking), one per line. Local dev servers and sign-in pop-ups are skipped automatically.</p>

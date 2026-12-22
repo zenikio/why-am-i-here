@@ -1,6 +1,6 @@
 # why am i here
 
-a browser extension that asks **what you came to do** on every website you open, keeps your answer in view while you browse, and checks in when your time is up. it can also block the sites that give you nothing. because what are you really doing on a website where you have no intent to be?
+a browser extension that asks **what you came to do** on the websites you choose, keeps your answer in view while you browse, and checks in when your time is up. it can also block the sites that give you nothing. want it everywhere? there's a switch for that, off by default.
 
 ## how it works
 
@@ -14,7 +14,7 @@ your time budget counts **active time**, not the clock. it only runs while the t
 
 ## every website, or only some
 
-asking on every website is the default. if you don't want that, turn off **ask on every website** in the toolbar popup or in the settings, and only your watched sites will ask and be timed.
+by default only your watched sites ask and are timed, so banking, payments and everything else is left alone. if you want it to ask everywhere, turn on **ask on every website** in the toolbar popup or in the settings.
 
 when asking everywhere:
 

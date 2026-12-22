@@ -68,3 +68,15 @@ function normalizeSite(input) {
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\./, "").split(/[/?#:]/)[0];
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s) ? s : "";
 }
+
+// How the user felt about a session's time. Logs without a rating are "unrated".
+const RATINGS = [["productive", "Productive"], ["break", "Good break"], ["life", "Life stuff"], ["wasted", "Wasted"]];
+
+// Split `tracked` active seconds by rating, using the rated sessions in `logs`.
+// Whatever no rated session covers is "unrated".
+function ratingSplit(logs, tracked) {
+  const out = { productive: 0, break: 0, life: 0, wasted: 0, unrated: 0 };
+  for (const l of logs) if (l.rating in out) out[l.rating] += entrySecs(l) || 0;
+  out.unrated = Math.max(0, tracked - out.productive - out.break - out.life - out.wasted);
+  return out;
+}

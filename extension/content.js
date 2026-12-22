@@ -15,6 +15,7 @@
   let trackKey = null; // what active time is filed under: the watched entry, or the hostname
   let bannerPos = null; // {x, y} in px from top-left, once the user drags it
   let dragging = false;
+  let announced = null;
 
   const store = chrome.storage.local;
 
@@ -53,7 +54,7 @@
     bannerPos = bp;
     if (skip.some((s) => host === s || host.endsWith("." + s))) return; // "never ask" list
     const watched = sites.find((s) => host === s || host.endsWith("." + s));
-    const askAll = settings.trackAll !== false; // default: ask on every website
+    const askAll = settings.askEverywhere === true; // default: off, only the sites you chose
     if (watched) site = watched;
     else if (askAll) {
       // Leave local dev servers alone, and sign-in / payment pop-ups (opened by another
@@ -62,6 +63,7 @@
       site = baseDomain(host);
     } else return;
     trackKey = site;
+    if (window === window.top) rateLater(); // only on pages we're already active on, never on e.g. a payment page
     trackAttention();
     chrome.storage.onChanged.addListener((c, area) => {
       if (!alive()) return shutdown();
@@ -103,10 +105,11 @@
     return queue;
   }
 
-  async function finish(s, outcome, endTs = Date.now()) {
+  async function finish(s, outcome, endTs = Date.now(), rating = null) {
     const { log = [], sessions = {} } = await store.get(["log", "sessions"]);
-    log.push({ site, reason: s.reason, estMin: s.estMin, added: s.added || 0, start: s.start, end: endTs,
-               active: Math.round((s.used || 0) / 1000), outcome });
+    if (!log.some((l) => l.site === site && l.start === s.start))
+      log.push({ site, reason: s.reason, estMin: s.estMin, added: s.added || 0, start: s.start, end: endTs,
+                 active: Math.round((s.used || 0) / 1000), outcome, rating });
     delete sessions[site];
     await store.set({ log, sessions });
   }
@@ -220,6 +223,10 @@
     const s = await getSession();
     ensureUI();
     if (!s) return showGate();
+    if (announced !== site) { // tell the background which tab is on this site, so it can ask when the tab closes
+      announced = site;
+      try { chrome.runtime.sendMessage({ type: "tab", site }); } catch (_) {}
+    }
     const usedMin = ((s.used || 0) + pendingMs) / 60000; // active time, not wall-clock
     if (usedMin >= budgetMin(s)) return showOvertime(s, usedMin);
     showBanner(s);
@@ -307,6 +314,10 @@
         el("span", { textContent: label }),
         el("small", { textContent: `${v.visits} ${v.visits === 1 ? "open" : "opens"}` })));
     });
+    const weekAgo = new Date().setHours(0, 0, 0, 0) - 6 * 86400000;
+    const wasted = log.filter((l) => l.site === site && l.rating === "wasted" && l.start >= weekAgo)
+      .reduce((a, l) => a + (entrySecs(l) || 0), 0);
+    if (wasted) box.append(el("div", { className: "wasted", textContent: `You called ${fmtSecs(wasted)} of this week here wasted.` }));
   }
 
   // planned minutes plus whatever was added later; estMin itself stays the original plan
@@ -436,25 +447,30 @@
 
   function askOutcome(s) {
     mode = "outcome";
-    const pick = async (outcome) => {
+    const finishWith = async (outcome, rating) => {
       await flush(); // fold in time not yet saved, so the log gets the real total
       const { sessions = {} } = await store.get("sessions");
-      await finish(sessions[site] || s, outcome);
+      await finish(sessions[site] || s, outcome, Date.now(), rating);
       mode = null;
       stopPausing();
       chrome.runtime.sendMessage({ type: "leave" });
     };
-    const btn = (label, v) => el("button", { className: "ghost", textContent: label, onclick: () => pick(v) });
     // misclicked "Done": go back without logging anything
     const back = () => { mode = null; stopPausing(); render(); };
-    const backBtn = el("button", { className: "ghost back", textContent: "← Keep going", onclick: back });
-    const wrap = modal(
-      el("h1", { textContent: "Did you do what you came for?" }),
-      el("p", { className: "dim", textContent: `"${s.reason}"` }),
-      el("div", { className: "row end" }, backBtn, btn("No", "no"), btn("Partly", "partly"), btn("Yes", "yes"))
-    );
-    wrap.onkeydown = (e) => { if (e.key === "Escape") back(); };
-    backBtn.focus();
+
+    const ask = (title, choices) => {
+      const backBtn = el("button", { className: "ghost back", textContent: "← Keep going", onclick: back });
+      const wrap = modal(
+        el("h1", { textContent: title }),
+        el("p", { className: "dim", textContent: `"${s.reason}"` }),
+        el("div", { className: choices.length > 3 ? "choices two" : "choices" },
+          ...choices.map(([value, label, onclick]) => el("button", { className: "ghost", textContent: label, onclick }))),
+        el("div", { className: "row" }, backBtn)
+      );
+      wrap.onkeydown = (e) => { if (e.key === "Escape") back(); };
+      backBtn.focus();
+    };
+    ask("How was that time?", RATINGS.map(([v, label]) => [v, label, () => finishWith("done", v)]));
     startPausing();
   }
 
@@ -478,12 +494,14 @@
     p{margin:0 0 10px;font-size:15px} .dim{color:var(--dim)}
     input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:15px}
     .row{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:var(--dim)}
-    .row{flex-wrap:wrap} .row.end{justify-content:flex-end} .back{margin-right:auto}
+    .row{flex-wrap:wrap} .row.end{justify-content:flex-end}
+    .choices{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px} .choices.two{grid-template-columns:repeat(2,1fr)}
     .aim{color:var(--accent);font-size:13px;font-weight:600;margin:-6px 0 14px}
     button{cursor:pointer;border-radius:8px;padding:9px 16px;font-size:14px;border:1px solid var(--line)}
     .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
     .ghost{background:transparent;color:var(--fg)}
-    .reality{display:flex;gap:8px;margin:0 0 16px;color:var(--dim);font-size:12px}
+    .reality{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;color:var(--dim);font-size:12px}
+    .wasted{flex-basis:100%;color:var(--bad);font-weight:600}
     .rc{flex:1;background:var(--field);border-radius:8px;padding:8px 10px}
     .rc b{display:block;font-size:18px;color:var(--fg);font-weight:600}
     .rc span,.rc small{display:block} .rc small{margin-top:1px}
@@ -509,6 +527,82 @@
     .mini{padding:4px 8px;font-size:12px;background:var(--mini);color:var(--fg);border-radius:999px;white-space:nowrap}
   `;
 
+  // ---------- rate earlier visits ----------
+  // Closing a tab skips the finish question. So the next time any page opens, ask
+  // about the visits that ended without a rating: one click, or skip.
+  const RATE_WINDOW_MS = 3 * 24 * 3600 * 1000;
+  async function rateLater() {
+    try {
+      // log sessions that were left behind (tab closed), once, even across tabs
+      const { sessions = {}, log = [] } = await store.get(["sessions", "log"]);
+      const stale = Object.entries(sessions).filter(([, x]) => Date.now() - x.last > IDLE_MS);
+      if (stale.length) {
+        const fresh = await store.get(["sessions", "log"]);
+        const sess = fresh.sessions || {}, lg = fresh.log || [];
+        for (const [k, x] of stale) {
+          if (!sess[k] || sess[k].start !== x.start) continue; // another tab got there first
+          if (!lg.some((l) => l.site === k && l.start === x.start))
+            lg.push({ site: k, reason: x.reason, estMin: x.estMin, added: x.added || 0, start: x.start, end: x.last,
+                      active: Math.round((x.used || 0) / 1000), outcome: "unrecorded", rating: null });
+          delete sess[k];
+        }
+        await store.set({ sessions: sess, log: lg });
+      }
+      const pending = () => store.get("log").then(({ log: lg = [] }) =>
+        lg.filter((l) => l.outcome === "unrecorded" && !l.rating && !l.noAsk && l.active > 30 && l.end > Date.now() - RATE_WINDOW_MS)
+          .sort((p, q) => q.end - p.end));
+      if (!(await pending()).length) return;
+
+      const holder = document.createElement("div");
+      holder.style.cssText = "all:initial;position:fixed;right:14px;bottom:14px;z-index:2147483647;";
+      const root = holder.attachShadow({ mode: "closed" });
+      const css = document.createElement("style");
+      css.textContent = `
+        *{box-sizing:border-box;font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace}
+        .box{--card:#fff;--fg:#1d1f27;--dim:#6b7080;--line:#d9dce6;--accent:#4f46e5}
+        @media (prefers-color-scheme:dark){.box{--card:#1b1b22;--fg:#eee;--dim:#9a9aa8;--line:#3a3a48;--accent:#8b85ff}}
+        .box{width:290px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 6px 24px #0005;font-size:12px}
+        .t{color:var(--dim)} .w{font-weight:600;font-size:13px;margin:2px 0 10px;overflow-wrap:anywhere}
+        .g{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+        button{cursor:pointer;border-radius:8px;padding:6px 8px;font-size:12px;border:1px solid var(--line);background:transparent;color:var(--fg)}
+        button:hover{border-color:var(--accent)}
+        .s{margin-top:8px;display:flex;justify-content:space-between;color:var(--dim)}
+        .s button{border:0;padding:2px 0;color:var(--dim);text-decoration:underline}`;
+      root.append(css);
+      ["keydown", "keyup", "keypress"].forEach((e) => holder.addEventListener(e, (ev) => ev.stopPropagation()));
+      (document.documentElement || document).append(holder);
+
+      const patch = async (entry, fields) => {
+        const { log: lg = [] } = await store.get("log");
+        const hit = lg.find((l) => l.site === entry.site && l.start === entry.start);
+        if (hit) Object.assign(hit, fields);
+        await store.set({ log: lg });
+      };
+      const next = async () => {
+        if (!alive()) return holder.remove();
+        const list = await pending();
+        root.querySelectorAll(".box").forEach((n) => n.remove());
+        if (!list.length) return holder.remove();
+        const e = list[0];
+        const grid = el("div", { className: "g" }, ...RATINGS.map(([v, label]) =>
+          el("button", { textContent: label, onclick: async () => { await patch(e, { rating: v }); next(); } })));
+        const skipOne = el("button", { textContent: "skip", onclick: async () => { await patch(e, { noAsk: true }); next(); } });
+        const foot = el("div", { className: "s" }, skipOne);
+        if (list.length > 1) {
+          foot.append(el("button", { textContent: `skip all ${list.length}`, onclick: async () => {
+            const { log: lg = [] } = await store.get("log");
+            list.forEach((x) => { const h = lg.find((l) => l.site === x.site && l.start === x.start); if (h) h.noAsk = true; });
+            await store.set({ log: lg }); holder.remove();
+          } }));
+        }
+        root.append(el("div", { className: "box" },
+          el("div", { className: "t", textContent: `Earlier on ${e.site} · ${fmtSecs(e.active)}${list.length > 1 ? ` · 1 of ${list.length}` : ""}` }),
+          el("div", { className: "w", textContent: `"${e.reason}" — how was that time?` }),
+          grid, foot));
+      };
+      next();
+    } catch (_) {}
+  }
 
   init();
 })();
