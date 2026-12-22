@@ -43,5 +43,44 @@ function item(main, meta, rating) {
     await chrome.storage.local.set({ settings: { ...cur, askEverywhere: e.target.checked } });
   };
 
+  // track (or stop tracking) the website of the current tab
+  const DEFAULT_SITES = ["youtube.com","reddit.com","x.com","twitter.com","instagram.com","facebook.com","tiktok.com","netflix.com","twitch.tv","news.ycombinator.com"];
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let tabHost = "";
+  try { const u = new URL(tab.url); if (/^https?:$/.test(u.protocol)) tabHost = u.hostname.replace(/^www\./, ""); } catch (_) {}
+  if (tabHost && !isLocalHost(tabHost)) {
+    const btn = $("trackthis"), wide = $("trackwide"), root = baseDomain(tabHost);
+    const covers = (s) => tabHost === s || tabHost.endsWith("." + s);
+    const add = async (name) => {
+      const { sites: cur = DEFAULT_SITES } = await chrome.storage.local.get("sites");
+      await chrome.storage.local.set({ sites: [...cur.filter((s) => s !== name), name] });
+      paint();
+    };
+    const paint = async () => {
+      const { sites = DEFAULT_SITES } = await chrome.storage.local.get("sites");
+      const entry = sites.find(covers); // the watched entry that covers this page
+      btn.hidden = false;
+      btn.classList.toggle("on", !!entry);
+      btn.textContent = entry ? `✓ Tracking ${entry} · stop` : `Track ${tabHost}`;
+      btn.onclick = async () => {
+        if (entry) {
+          const { sites: cur = DEFAULT_SITES } = await chrome.storage.local.get("sites");
+          await chrome.storage.local.set({ sites: cur.filter((s) => s !== entry) });
+          paint();
+        } else add(tabHost); // just this address, e.g. mail.google.com and not all of google.com
+      };
+      // offer the whole domain when you're on a subdomain and it isn't already covered
+      wide.hidden = !(root !== tabHost && entry !== root && !(entry && root.endsWith("." + entry)));
+      wide.textContent = `or all of ${root}`;
+      wide.onclick = async () => {
+        const { sites: cur = DEFAULT_SITES } = await chrome.storage.local.get("sites");
+        // the whole domain replaces narrower entries under it
+        await chrome.storage.local.set({ sites: [...cur.filter((s) => s !== root && !s.endsWith("." + root)), root] });
+        paint();
+      };
+    };
+    paint();
+  }
+
   $("full").onclick = () => { chrome.runtime.openOptionsPage(); window.close(); };
 })();

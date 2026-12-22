@@ -605,4 +605,8 @@
   }
 
   init();
+  // "Track this website" in the popup: start on this tab straight away, no reload needed
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (alive() && area === "local" && c.sites && !site) init();
+  });
 })();

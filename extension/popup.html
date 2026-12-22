@@ -22,11 +22,15 @@
   .yes{color:var(--yes)}.partly{color:var(--partly)}.no{color:var(--no)}.unrecorded{color:var(--unrec)}
   .empty{color:var(--dim);padding:4px 0}
   button{width:100%;margin-top:14px;padding:9px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-size:13px;cursor:pointer}
+  .trackbtn{margin:0 0 12px}.trackbtn[hidden]{display:none}.trackbtn.on{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+  .widebtn{width:auto;margin:-6px 0 12px;padding:0;background:none;color:var(--dim);font-size:11px;text-decoration:underline}.widebtn[hidden]{display:none}
   .track{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--dim);font-size:11px;cursor:pointer}
   footer{display:flex;justify-content:space-between;margin-top:12px;font-size:11px}
   footer a{color:var(--dim);text-decoration:none} footer a:hover{color:var(--fg);text-decoration:underline}
 </style></head><body>
 <h1>Why Am I Here</h1>
+<button id="trackthis" class="trackbtn" hidden></button>
+<button id="trackwide" class="widebtn" hidden></button>
 <div class="stats" id="stats"></div>
 <h2>Active now</h2><div id="active"></div>
 <h2>Recent</h2><div id="recent"></div>
